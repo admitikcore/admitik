@@ -23,18 +23,16 @@ import (
 	"time"
 
 	//
-	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	//
 	"github.com/admitikcore/admitik/api/v1alpha1"
 	"github.com/admitikcore/admitik/internal/common"
-	"github.com/admitikcore/admitik/internal/evaluator"
+	"github.com/admitikcore/admitik/internal/generation"
 	"github.com/admitikcore/admitik/internal/kubeapply"
 	"github.com/admitikcore/admitik/internal/policystore"
 	"github.com/admitikcore/admitik/internal/telemetry"
-	"github.com/admitikcore/admitik/internal/template"
 )
 
 const (
@@ -42,16 +40,15 @@ const (
 	GenerationPolicyKind = "ClusterGenerationPolicy"
 )
 
-// Generate writes the object a ClusterGenerationPolicy renders for an event
+// Generate writes the objects a ClusterGenerationPolicy renders for an event
 type Generate struct {
 	dependencies GenerateDependencies
 }
 
 type GenerateDependencies struct {
-	Policies  *policystore.PolicyStore[*v1alpha1.ClusterGenerationPolicy]
-	Evaluator *evaluator.Evaluator
-	Engines   *template.Registry
-	Writer    *kubeapply.Writer
+	Policies *policystore.PolicyStore[*v1alpha1.ClusterGenerationPolicy]
+	Renderer *generation.Renderer
+	Writer   *kubeapply.Writer
 
 	Metrics *telemetry.Recorder
 }
@@ -60,7 +57,7 @@ func NewGenerate(dependencies GenerateDependencies) *Generate {
 	return &Generate{dependencies: dependencies}
 }
 
-// Process renders the object of every policy that watches the event and writes it
+// Process renders the objects of every policy that watches the event and writes them
 func (g *Generate) Process(
 	ctx context.Context, resourceType string, eventType watch.EventType, object ...map[string]any) {
 
@@ -72,108 +69,115 @@ func (g *Generate) Process(
 
 		started := time.Now()
 
-		line := telemetry.DecisionLine{
-			Policy:    policy.Name,
-			Kind:      telemetry.KindGenerate,
-			Operation: operation,
+		generated := g.generate(ctx, policy, operation, eventType, object)
+
+		for _, line := range generated.lines {
+
+			extra := []any{"duration", time.Since(started).String()}
+			extra = append(extra, triggerField(line, common.ObjectRefOfObject(object[0]))...)
+
+			telemetry.LogDecision(logger, line, extra...)
+
+			g.dependencies.Metrics.Decision(telemetry.Decision{
+				Kind:      telemetry.KindGenerate,
+				Policy:    policy.Name,
+				Operation: operation,
+				Resource:  resource,
+				Outcome:   line.Result,
+				Reason:    line.Reason,
+			})
 		}
 
-		// The object that woke the policy up, until something is written
-		trigger := common.ObjectRefOfObject(object[0])
-
-		outcome, reason, objects, err := g.generate(ctx, policy, eventType, object, &line)
-		line.Result = outcome
-		line.Reason = reason
-		line.Err = err
-
-		extra := []any{"duration", time.Since(started).String()}
-		extra = append(extra, triggerField(line, trigger)...)
-
-		telemetry.LogDecision(logger, line, extra...)
-
-		g.dependencies.Metrics.Evaluation(telemetry.KindGenerate, policy.Name, time.Since(started), objects)
-		g.dependencies.Metrics.Decision(telemetry.Decision{
-			Kind:      telemetry.KindGenerate,
-			Policy:    policy.Name,
-			Operation: operation,
-			Resource:  resource,
-			Outcome:   outcome,
-			Reason:    reason,
-		})
+		g.dependencies.Metrics.Evaluation(
+			telemetry.KindGenerate, policy.Name, time.Since(started), generated.sources)
 	}
 }
 
-// generate renders the object of one policy and writes it. It returns what happened, how many
-// source objects were injected and the error, if any
+// generated is what one policy did with one event: one decision line per object, and how many
+// objects the policy injected from its sources
+type generated struct {
+	lines   []telemetry.DecisionLine
+	sources int
+}
+
+// generate renders the objects of one policy and writes them, in declaration order
 func (g *Generate) generate(
 	ctx context.Context,
 	policy *v1alpha1.ClusterGenerationPolicy,
+	operation string,
 	eventType watch.EventType,
 	object []map[string]any,
-	line *telemetry.DecisionLine,
-) (telemetry.Outcome, telemetry.Reason, int, error) {
+) generated {
 
 	// The object that triggered the policy, until something is written
-	line.Object = common.ObjectRefOfObject(object[0])
+	trigger := common.ObjectRefOfObject(object[0])
 
-	data := template.NewInjectedData()
-	data.Operation = common.GetNormalizedOperation(eventType)
-	data.Object = object[0]
-	if data.Operation == common.NormalizedOperationUpdate && len(object) > 1 {
-		data.OldObject = object[1]
+	event := generation.Event{Type: eventType, Object: object[0]}
+	if operation == common.NormalizedOperationUpdate && len(object) > 1 {
+		event.Old = object[1]
 	}
 
-	prepared := g.dependencies.Evaluator.Prepare(evaluator.Request{
-		Policy:     policy,
-		Conditions: policy.Spec.Conditions,
-	}, data)
+	rendered := g.dependencies.Renderer.Render(policy, event)
 
-	sources := countSources(data)
+	// The line is about the object that triggered the policy, until something is written
+	decision := telemetry.DecisionLine{
+		Policy:    policy.Name,
+		Kind:      telemetry.KindGenerate,
+		Object:    trigger,
+		Operation: operation,
+	}
 
-	if !prepared.Passed {
-		// A policy whose conditions do not match is not an error, but it is not the same as an
-		// object that was already there
-		reason := telemetry.ReasonConditions
-		if prepared.Err != nil {
-			reason = prepared.Reason
+	if !rendered.Passed {
+		decision.Result = telemetry.OutcomeSkipped
+		decision.Reason = rendered.Reason
+
+		return generated{lines: []telemetry.DecisionLine{decision}, sources: rendered.Sources}
+	}
+
+	// Nothing is written when one of the declarations cannot be rendered: the entries after it
+	// may read the 'vars' it would have set
+	if rendered.Err != nil {
+		decision.Result = telemetry.OutcomeFailed
+		decision.Reason = rendered.Reason
+		decision.Err = rendered.Err
+
+		return generated{lines: []telemetry.DecisionLine{decision}, sources: rendered.Sources}
+	}
+
+	result := generated{sources: rendered.Sources}
+
+	for _, renderedObject := range rendered.Objects {
+
+		// From here the line is about the object that was rendered. The trigger goes in its own
+		// field, added when the line is written
+		line := decision
+		line.Object = renderedObject.Reference
+
+		outcome, err := g.dependencies.Writer.Apply(ctx, kubeapply.Options{
+			PolicyName: policy.Name,
+			PolicyKind: GenerationPolicyKind,
+			Overwrite:  policy.Spec.OverwriteExisting,
+		}, renderedObject.Value)
+
+		switch {
+		case err != nil:
+			line.Result = telemetry.OutcomeFailed
+			line.Reason = telemetry.ReasonApply
+			line.Err = fmt.Errorf("objects[%d]: error writing the object of '%s': %w",
+				renderedObject.Entry, policy.Name, err)
+		case outcome.Existing:
+			line.Result = telemetry.OutcomeSkipped
+			line.Reason = telemetry.ReasonNone
+			line.Message = "the object exists and 'overwriteExisting' is disabled"
+		default:
+			line.Result = telemetry.OutcomeGenerated
+			line.Reason = telemetry.ReasonNone
 		}
 
-		return telemetry.OutcomeSkipped, reason, sources, nil
+		result.lines = append(result.lines, line)
 	}
 
-	rendered, err := g.dependencies.Engines.Evaluate(
-		policy.Spec.Object.Definition.Engine, policy.Spec.Object.Definition.Template, data)
-	if err != nil {
-		return telemetry.OutcomeFailed, telemetry.ReasonTemplate, sources,
-			fmt.Errorf("error rendering the object of '%s': %w", policy.Name, err)
-	}
-
-	definition := map[string]any{}
-	if err = yaml.Unmarshal([]byte(rendered), &definition); err != nil {
-		return telemetry.OutcomeFailed, telemetry.ReasonTemplate, sources,
-			fmt.Errorf("error decoding the rendered object of '%s': %w", policy.Name, err)
-	}
-
-	// From here the line is about the object that was rendered, even when writing it fails: the
-	// trigger goes in its own field
-	line.Object = common.ObjectRefOfObject(definition)
-
-	result, err := g.dependencies.Writer.Apply(ctx, kubeapply.Options{
-		PolicyName: policy.Name,
-		PolicyKind: GenerationPolicyKind,
-		Overwrite:  policy.Spec.OverwriteExisting,
-	}, definition)
-	if err != nil {
-		return telemetry.OutcomeFailed, telemetry.ReasonApply, sources,
-			fmt.Errorf("error writing the object of '%s': %w", policy.Name, err)
-	}
-
-	if result.Existing {
-		line.Message = "the object exists and 'overwriteExisting' is disabled"
-		return telemetry.OutcomeSkipped, telemetry.ReasonNone, sources, nil
-	}
-
-	return telemetry.OutcomeGenerated, telemetry.ReasonNone, sources, nil
+	return result
 }
 
 // triggerField names the object that woke the policy up, and only when it is not the object the
@@ -198,15 +202,4 @@ func watchedResourceLabel(watched string) string {
 	}
 
 	return common.ResourceLabel(parts[0], parts[1], parts[2])
-}
-
-// countSources returns how many objects the policy injected from its sources
-func countSources(data *template.InjectedData) int {
-
-	total := 0
-	for _, objects := range data.Sources {
-		total += len(objects)
-	}
-
-	return total
 }

@@ -45,6 +45,7 @@ controller:
   - --exclude-admission-self-namespace
   - --excluded-admission-namespaces=kube-system
   - --compliance-scan-interval=10m
+  - --generation-prune-interval=10m
 
   # Define a list of environment variables used inside the controller
   # Ref: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/#use-configmap-defined-environment-variables-in-pod-commands

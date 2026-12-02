@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	//
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -88,7 +89,7 @@ func provenance(policyName string) map[string]any {
 	}
 }
 
-func newTestDeleter(t *testing.T, discovery *fakediscovery.FakeDiscovery, objects ...runtime.Object) (*Deleter, *dynamicFake.FakeDynamicClient) {
+func newTestReaper(t *testing.T, discovery *fakediscovery.FakeDiscovery, objects ...runtime.Object) (*Reaper, *dynamicFake.FakeDynamicClient) {
 	t.Helper()
 
 	client := dynamicFake.NewSimpleDynamicClientWithCustomListKinds(
@@ -103,9 +104,9 @@ func newTestDeleter(t *testing.T, discovery *fakediscovery.FakeDiscovery, object
 	return New(client, discovery), client
 }
 
-func TestDeleteRemovesEveryObjectOfThePolicy(t *testing.T) {
+func TestDeleteByPolicyRemovesEveryObjectOfThePolicy(t *testing.T) {
 	discovery := discoveryWith(t, "list", "delete", "get")
-	deleter, client := newTestDeleter(t, discovery,
+	reaper, client := newTestReaper(t, discovery,
 		object(configMapsGVR, "ConfigMap", "mine", "default", provenance("my-policy")),
 		object(configMapsGVR, "ConfigMap", "mine-in-another-namespace", "other", provenance("my-policy")),
 		object(configMapsGVR, "ConfigMap", "of-another-policy", "default", provenance("another-policy")),
@@ -113,7 +114,7 @@ func TestDeleteRemovesEveryObjectOfThePolicy(t *testing.T) {
 		object(clusterRolesGVR, "ClusterRole", "mine-cluster-scoped", "", provenance("my-policy")),
 	)
 
-	deleted, err := deleter.Delete(context.Background(), "ClusterGenerationPolicy", "my-policy")
+	deleted, err := reaper.DeleteByPolicy(context.Background(), "ClusterGenerationPolicy", "my-policy")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -138,11 +139,11 @@ func TestDeleteRemovesEveryObjectOfThePolicy(t *testing.T) {
 	}
 }
 
-func TestDeleteWithoutObjects(t *testing.T) {
+func TestDeleteByPolicyWithoutObjects(t *testing.T) {
 	discovery := discoveryWith(t, "list", "delete", "get")
-	deleter, _ := newTestDeleter(t, discovery)
+	reaper, _ := newTestReaper(t, discovery)
 
-	deleted, err := deleter.Delete(context.Background(), "ClusterGenerationPolicy", "my-policy")
+	deleted, err := reaper.DeleteByPolicy(context.Background(), "ClusterGenerationPolicy", "my-policy")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -152,13 +153,13 @@ func TestDeleteWithoutObjects(t *testing.T) {
 	}
 }
 
-func TestDeleteSkipsTheTypesThatCannotBeListedOrDeleted(t *testing.T) {
+func TestDeleteByPolicySkipsTheTypesThatCannotBeListedOrDeleted(t *testing.T) {
 	discovery := discoveryWith(t, "get")
-	deleter, _ := newTestDeleter(t, discovery,
+	reaper, _ := newTestReaper(t, discovery,
 		object(configMapsGVR, "ConfigMap", "mine", "default", provenance("my-policy")),
 	)
 
-	deleted, err := deleter.Delete(context.Background(), "ClusterGenerationPolicy", "my-policy")
+	deleted, err := reaper.DeleteByPolicy(context.Background(), "ClusterGenerationPolicy", "my-policy")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -168,10 +169,115 @@ func TestDeleteSkipsTheTypesThatCannotBeListedOrDeleted(t *testing.T) {
 	}
 }
 
-func TestResourceTypesLeavesOutSubresourcesAndEvents(t *testing.T) {
-	deleter, _ := newTestDeleter(t, discoveryWith(t, "list", "delete"))
+func TestListReturnsWhatIsNeededToDeleteEachObject(t *testing.T) {
+	reaper, _ := newTestReaper(t, discoveryWith(t, "list", "delete"),
+		object(configMapsGVR, "ConfigMap", "mine", "default", provenance("my-policy")),
+		object(clusterRolesGVR, "ClusterRole", "mine-cluster-scoped", "", provenance("my-policy")),
+	)
 
-	resources, err := deleter.resourceTypes()
+	objects, err := reaper.List(context.Background(), "ClusterGenerationPolicy", "my-policy")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(objects) != 2 {
+		t.Fatalf("got %d objects, expected 2", len(objects))
+	}
+
+	byName := map[string]Object{}
+	for _, object := range objects {
+		byName[object.Reference.Name] = object
+	}
+
+	namespaced, found := byName["mine"]
+	if !found {
+		t.Fatalf("the namespaced object is missing: %v", byName)
+	}
+	if !namespaced.Namespaced || namespaced.Reference.Namespace != "default" {
+		t.Errorf("got %+v, expected a namespaced object in 'default'", namespaced)
+	}
+	if namespaced.Resource != configMapsGVR {
+		t.Errorf("got %v as the resource, expected %v", namespaced.Resource, configMapsGVR)
+	}
+	if namespaced.Reference.Kind != "ConfigMap" {
+		t.Errorf("got %q as the kind, expected ConfigMap", namespaced.Reference.Kind)
+	}
+
+	clusterScoped, found := byName["mine-cluster-scoped"]
+	if !found {
+		t.Fatalf("the cluster scoped object is missing: %v", byName)
+	}
+	if clusterScoped.Namespaced {
+		t.Errorf("got %+v, expected a cluster scoped object", clusterScoped)
+	}
+}
+
+func TestDeleteOptionsCarryTheUIDOfTheListing(t *testing.T) {
+	// The fake client drops the delete options, so what the deletion carries is checked here
+	options := deleteOptionsFor(Object{UID: "the-uid-of-the-listing"})
+
+	if options.Preconditions == nil || options.Preconditions.UID == nil {
+		t.Fatalf("got %+v, expected a uid precondition", options)
+	}
+	if string(*options.Preconditions.UID) != "the-uid-of-the-listing" {
+		t.Errorf("got %q as the precondition, expected the uid of the listing",
+			*options.Preconditions.UID)
+	}
+}
+
+func TestDeleteLeavesAloneAnObjectReplacedSinceTheListing(t *testing.T) {
+	reaper, client := newTestReaper(t, discoveryWith(t, "list", "delete"),
+		object(configMapsGVR, "ConfigMap", "mine", "default", provenance("my-policy")),
+	)
+
+	objects, err := reaper.List(context.Background(), "ClusterGenerationPolicy", "my-policy")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// What the apiserver answers when the uid precondition does not match
+	client.PrependReactor("delete", "configmaps",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewConflict(configMapsGVR.GroupResource(), "mine", nil)
+		})
+
+	deleted, err := reaper.Delete(context.Background(), objects)
+	if err != nil {
+		t.Fatalf("a replaced object is not an error: %v", err)
+	}
+	if deleted != 0 {
+		t.Errorf("got %d objects deleted, expected none", deleted)
+	}
+}
+
+func TestDeleteIgnoresObjectsThatAreAlreadyGone(t *testing.T) {
+	reaper, client := newTestReaper(t, discoveryWith(t, "list", "delete"),
+		object(configMapsGVR, "ConfigMap", "mine", "default", provenance("my-policy")),
+	)
+
+	objects, err := reaper.List(context.Background(), "ClusterGenerationPolicy", "my-policy")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	client.PrependReactor("delete", "configmaps",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewNotFound(configMapsGVR.GroupResource(), "mine")
+		})
+
+	deleted, err := reaper.Delete(context.Background(), objects)
+	if err != nil {
+		t.Fatalf("a missing object is not an error: %v", err)
+	}
+	if deleted != 0 {
+		t.Errorf("got %d objects deleted, expected none", deleted)
+	}
+}
+
+func TestResourceTypesLeavesOutSubresourcesAndEvents(t *testing.T) {
+	reaper, _ := newTestReaper(t, discoveryWith(t, "list", "delete"))
+
+	resources, err := reaper.resourceTypes()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

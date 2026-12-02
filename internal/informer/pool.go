@@ -178,6 +178,17 @@ func (p *Pool) Synced() bool {
 	return true
 }
 
+// ScopeSynced reports whether the scope has an informer and it has filled its cache.
+// A missing informer is not a synced scope: nobody is watching it yet
+func (p *Pool) ScopeSynced(scope Scope) bool {
+
+	p.mu.RLock()
+	inform := p.informers[scope]
+	p.mu.RUnlock()
+
+	return inform != nil && inform.HasSynced()
+}
+
 // Owned returns the scopes the consumer is subscribed to
 func (p *Pool) Owned(consumer string) []Scope {
 	p.mu.RLock()

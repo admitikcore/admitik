@@ -20,19 +20,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ObjectCloneT TODO: Future capability
-type ObjectCloneT struct {
-}
-
-// ObjectDefinitionT TODO
+// ObjectDefinitionT describes how one object is rendered
+// +kubebuilder:object:generate=true
 type ObjectDefinitionT struct {
 	Engine   string `json:"engine,omitempty"`
 	Template string `json:"template"`
 }
 
-// ObjectT TODO
+// ObjectT is one object a generation policy writes
+// +kubebuilder:object:generate=true
 type ObjectT struct {
-	Clone      ObjectCloneT      `json:"clone"`
 	Definition ObjectDefinitionT `json:"definition"`
 }
 
@@ -46,6 +43,7 @@ const (
 )
 
 // ClusterGenerationPolicySpec defines the desired state of ClusterGenerationPolicy
+// +kubebuilder:validation:XValidation:rule="has(self.object) != has(self.objects)",message="set 'object' or 'objects', not both"
 type ClusterGenerationPolicySpec struct {
 	OverwriteExisting bool `json:"overwriteExisting,omitempty"`
 
@@ -56,6 +54,13 @@ type ClusterGenerationPolicySpec struct {
 	// +kubebuilder:default=Keep
 	// +optional
 	DeletionPolicy string `json:"deletionPolicy,omitempty"`
+
+	// PruneOrphans deletes the objects the policy generated and no longer generates: the object
+	// that triggered them is gone, the template stopped producing them, or their resource group
+	// left 'watchedResources'. A background worker applies it on its interval, not on an event.
+	// Independent from 'deletionPolicy', which covers the policy being deleted
+	// +optional
+	PruneOrphans bool `json:"pruneOrphans,omitempty"`
 
 	// WatchedResources represents a list of resource-groups that will be watched to be evaluated
 	// +listType=map
@@ -80,7 +85,30 @@ type ClusterGenerationPolicySpec struct {
 	// +optional
 	Conditions []ConditionT `json:"conditions,omitempty"`
 
-	Object ObjectT `json:"object"`
+	// Object is the single object this policy generates.
+	// Deprecated: use Objects
+	// +optional
+	Object *ObjectT `json:"object,omitempty"`
+
+	// Objects are the objects this policy generates, each rendered and written in order
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	Objects []ObjectT `json:"objects,omitempty"`
+}
+
+// DeclaredObjects returns the objects the policy generates, from 'objects' or from the
+// deprecated 'object'
+func (s *ClusterGenerationPolicySpec) DeclaredObjects() []ObjectT {
+
+	if len(s.Objects) > 0 {
+		return s.Objects
+	}
+
+	if s.Object != nil {
+		return []ObjectT{*s.Object}
+	}
+
+	return []ObjectT{}
 }
 
 // ClusterGenerationPolicyStatus defines the observed state of ClusterGenerationPolicy

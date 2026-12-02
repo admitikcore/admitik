@@ -17,6 +17,7 @@ limitations under the License.
 package policystore
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -34,19 +35,24 @@ func NewPolicyStore[T PolicyResourceI]() *PolicyStore[T] {
 	}
 }
 
-// Policies returns how many distinct policies are held, no matter how many collections each one
-// is indexed in
-func (ps *PolicyStore[T]) Policies() int {
+// GetPolicies returns every distinct policy, no matter how many collections each one is indexed in
+func (ps *PolicyStore[T]) GetPolicies() []T {
 
-	identifiers := map[string]struct{}{}
+	policies := map[string]T{}
 
 	for _, collection := range ps.Store.GetCollectionNames() {
 		for _, policy := range ps.Store.GetResources(collection) {
-			identifiers[policy.GetUniqueIdentifier()] = struct{}{}
+			policies[policy.GetUniqueIdentifier()] = policy
 		}
 	}
 
-	return len(identifiers)
+	return slices.Collect(maps.Values(policies))
+}
+
+// Policies returns how many distinct policies are held, no matter how many collections each one
+// is indexed in
+func (ps *PolicyStore[T]) Policies() int {
+	return len(ps.GetPolicies())
 }
 
 // GetReferencedSources returns a list of GVR names referenced on 'sources' section across the policies.

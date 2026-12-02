@@ -76,13 +76,12 @@ spec:
                 - Delete
                 type: string
               object:
-                description: ObjectT TODO
+                description: |-
+                  Object is the single object this policy generates.
+                  Deprecated: use Objects
                 properties:
-                  clone:
-                    description: 'ObjectCloneT TODO: Future capability'
-                    type: object
                   definition:
-                    description: ObjectDefinitionT TODO
+                    description: ObjectDefinitionT describes how one object is rendered
                     properties:
                       engine:
                         type: string
@@ -92,10 +91,37 @@ spec:
                     - template
                     type: object
                 required:
-                - clone
                 - definition
                 type: object
+              objects:
+                description: Objects are the objects this policy generates, each rendered
+                  and written in order
+                items:
+                  description: ObjectT is one object a generation policy writes
+                  properties:
+                    definition:
+                      description: ObjectDefinitionT describes how one object is rendered
+                      properties:
+                        engine:
+                          type: string
+                        template:
+                          type: string
+                      required:
+                      - template
+                      type: object
+                  required:
+                  - definition
+                  type: object
+                minItems: 1
+                type: array
               overwriteExisting:
+                type: boolean
+              pruneOrphans:
+                description: |-
+                  PruneOrphans deletes the objects the policy generated and no longer generates: the object
+                  that triggered them is gone, the template stopped producing them, or their resource group
+                  left 'watchedResources'. A background worker applies it on its interval, not on an event.
+                  Independent from 'deletionPolicy', which covers the policy being deleted
                 type: boolean
               sources:
                 description: Sources represents a list of extra resource-groups to
@@ -201,9 +227,11 @@ spec:
                 - namespace
                 x-kubernetes-list-type: map
             required:
-            - object
             - watchedResources
             type: object
+            x-kubernetes-validations:
+            - message: set 'object' or 'objects', not both
+              rule: has(self.object) != has(self.objects)
           status:
             description: ClusterGenerationPolicyStatus defines the observed state
               of ClusterGenerationPolicy
