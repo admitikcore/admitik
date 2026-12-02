@@ -75,12 +75,10 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) ([]Report, error) {
 		return []Report{}, nil
 	}
 
-	// One sweep for every policy of the pass. When it fails nothing is deleted for anybody: an
-	// empty list would make everything look like an orphan
-	existing, err := r.Reaper.ListByPolicy(ctx, PolicyKind)
-	if err != nil {
-		return reportsOf(pruning), err
-	}
+	// One sweep for every policy of the pass. A listing that fails for some resource type returns
+	// what it could read: the objects it missed are not candidates, so nothing is deleted because
+	// of them. What is missing waits for the next pass
+	existing, listErr := r.Reaper.ListByPolicy(ctx, PolicyKind)
 
 	reports := []Report{}
 	var reconcileErrors []error
@@ -95,7 +93,7 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) ([]Report, error) {
 		reports = append(reports, report)
 	}
 
-	return reports, errors.Join(reconcileErrors...)
+	return reports, errors.Join(listErr, errors.Join(reconcileErrors...))
 }
 
 // prune deletes the objects the policy wrote and does not want anymore. Nothing is deleted when
@@ -127,15 +125,4 @@ func (r *Reconciler) prune(
 	report.Duration = time.Since(started)
 
 	return report, err
-}
-
-// reportsOf returns one report per policy, so the pass reports the policies it could not reach
-func reportsOf(policies []*v1alpha1.ClusterGenerationPolicy) []Report {
-
-	reports := make([]Report, 0, len(policies))
-	for _, policy := range policies {
-		reports = append(reports, Report{Policy: policy.Name})
-	}
-
-	return reports
 }

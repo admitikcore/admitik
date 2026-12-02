@@ -179,6 +179,28 @@ func TestReconcileDeletesNothingWhenTheClusterCannotBeListed(t *testing.T) {
 	}
 }
 
+func TestReconcileDeletesWhatItCouldListEvenWhenOneTypeFails(t *testing.T) {
+	reaper := &spyReaper{
+		existing: map[string][]cascade.Object{
+			"namespace-baseline": {generatedObject("namespace-baseline", "orphan")},
+		},
+		listErr: errors.New("the apiserver of the type is down"),
+	}
+
+	reports, err := reconcilerWith(t, fixedDesired{wanted: generation.Set{}}, reaper, pruningPolicy()).
+		ReconcileAll(context.Background())
+
+	if err == nil {
+		t.Error("expected the failure to be reported, so it is visible")
+	}
+	if len(reaper.deleted) != 1 {
+		t.Errorf("got %v deleted, expected the orphan that could be listed", reaper.deleted)
+	}
+	if len(reports) != 1 || reports[0].Deleted != 1 {
+		t.Errorf("got %+v, expected one report with one object deleted", reports)
+	}
+}
+
 func TestReconcileAllPrunesEveryPolicyThatAsksForIt(t *testing.T) {
 	pruning := pruningPolicy()
 

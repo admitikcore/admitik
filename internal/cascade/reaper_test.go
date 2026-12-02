@@ -18,6 +18,7 @@ package cascade
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	//
@@ -271,6 +272,32 @@ func TestDeleteIgnoresObjectsThatAreAlreadyGone(t *testing.T) {
 	}
 	if deleted != 0 {
 		t.Errorf("got %d objects deleted, expected none", deleted)
+	}
+}
+
+func TestDeleteByPolicyDeletesWhatItCouldListWhenATypeFails(t *testing.T) {
+	reaper, client := newTestReaper(t, discoveryWith(t, "list", "delete"),
+		object(configMapsGVR, "ConfigMap", "mine", "default", provenance("my-policy")),
+		object(clusterRolesGVR, "ClusterRole", "mine-cluster-scoped", "", provenance("my-policy")),
+	)
+
+	// An aggregated API that is down must not block the types that can still be read
+	client.PrependReactor("list", "clusterroles",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("the apiserver of the type is down")
+		})
+
+	deleted, err := reaper.DeleteByPolicy(context.Background(), "ClusterGenerationPolicy", "my-policy")
+
+	if err == nil {
+		t.Error("expected the failure to be reported, so the caller retries")
+	}
+	if deleted != 1 {
+		t.Errorf("got %d objects deleted, expected the one that could be listed", deleted)
+	}
+	if _, err := client.Resource(configMapsGVR).Namespace("default").
+		Get(context.Background(), "mine", metav1.GetOptions{}); err == nil {
+		t.Errorf("the object was not deleted")
 	}
 }
 

@@ -161,15 +161,16 @@ func deleteOptionsFor(object Object) metav1.DeleteOptions {
 	return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &object.UID}}
 }
 
-// DeleteByPolicy removes every object the policy wrote. It is what a policy deletion leaves behind
+// DeleteByPolicy removes every object the policy wrote. It is what a policy deletion leaves behind.
+// What could be listed is deleted even when some resource type could not be read, so a broken type
+// does not block the rest; the caller gets the error back and retries
 func (r *Reaper) DeleteByPolicy(ctx context.Context, policyKind, policyName string) (int, error) {
 
-	objects, err := r.List(ctx, policyKind, policyName)
-	if err != nil {
-		return 0, err
-	}
+	objects, listErr := r.List(ctx, policyKind, policyName)
 
-	return r.Delete(ctx, objects)
+	deleted, deleteErr := r.Delete(ctx, objects)
+
+	return deleted, errors.Join(listErr, deleteErr)
 }
 
 // resourceType is a resource type the sweep has to look at
