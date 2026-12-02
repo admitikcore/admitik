@@ -112,6 +112,20 @@ func (g *Generate) generate(
 	// The object that triggered the policy, until something is written
 	trigger := common.ObjectRefOfObject(object[0])
 
+	// Nothing is generated for an object that is gone or going away: what it produced is reaped
+	// by the orphan prune, not rewritten. A namespace being deleted still reports updates
+	if operation == common.NormalizedOperationDelete || generation.BeingDeleted(object[0]) {
+		return generated{lines: []telemetry.DecisionLine{{
+			Policy:    policy.Name,
+			Kind:      telemetry.KindGenerate,
+			Object:    trigger,
+			Operation: operation,
+			Result:    telemetry.OutcomeSkipped,
+			Reason:    telemetry.ReasonNone,
+			Message:   "the object that triggered the policy is gone",
+		}}}
+	}
+
 	event := generation.Event{Type: eventType, Object: object[0]}
 	if operation == common.NormalizedOperationUpdate && len(object) > 1 {
 		event.Old = object[1]

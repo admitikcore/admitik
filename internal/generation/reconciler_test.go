@@ -23,8 +23,6 @@ import (
 	"testing"
 
 	//
-
-	//
 	"github.com/admitikcore/admitik/api/v1alpha1"
 	"github.com/admitikcore/admitik/internal/cascade"
 	"github.com/admitikcore/admitik/internal/generation"
@@ -33,14 +31,14 @@ import (
 
 // spyReaper is the cluster side of the comparison
 type spyReaper struct {
-	existing []cascade.Object
+	existing map[string][]cascade.Object
 	deleted  []cascade.Object
 
 	listErr   error
 	deleteErr error
 }
 
-func (s *spyReaper) List(_ context.Context, _, _ string) ([]cascade.Object, error) {
+func (s *spyReaper) ListByPolicy(_ context.Context, _ string) (map[string][]cascade.Object, error) {
 	return s.existing, s.listErr
 }
 
@@ -49,18 +47,26 @@ func (s *spyReaper) Delete(_ context.Context, objects []cascade.Object) (int, er
 	return len(objects), s.deleteErr
 }
 
-// fixedDesired is the policy side of the comparison
+// fixedDesired is the policy side of the comparison. When the name of a policy is in 'broken',
+// the wanted set of that policy cannot be computed
 type fixedDesired struct {
 	wanted generation.Set
-	err    error
+	broken map[string]bool
 }
 
-func (f fixedDesired) For(*v1alpha1.ClusterGenerationPolicy) (generation.Set, error) {
-	return f.wanted, f.err
+func (f fixedDesired) For(policy *v1alpha1.ClusterGenerationPolicy) (generation.Set, error) {
+	if f.broken[policy.Name] {
+		return nil, errors.New("the watch is not ready")
+	}
+
+	return f.wanted, nil
 }
 
-func generatedObject(name string) cascade.Object {
-	return cascade.Object{Reference: referenceOf("ResourceQuota", "demo", name)}
+func generatedObject(policyName, name string) cascade.Object {
+	return cascade.Object{
+		PolicyName: policyName,
+		Reference:  referenceOf("ResourceQuota", "demo", name),
+	}
 }
 
 func reconcilerWith(t *testing.T, desired generation.DesiredSet, reaper generation.Reaper,
@@ -83,53 +89,69 @@ func pruningPolicy() *v1alpha1.ClusterGenerationPolicy {
 }
 
 func TestReconcileDeletesOnlyTheObjectsThePolicyNoLongerWants(t *testing.T) {
-	reaper := &spyReaper{existing: []cascade.Object{
-		generatedObject("wanted"),
-		generatedObject("orphan"),
+	reaper := &spyReaper{existing: map[string][]cascade.Object{
+		"namespace-baseline": {
+			generatedObject("namespace-baseline", "wanted"),
+			generatedObject("namespace-baseline", "orphan"),
+		},
+		"another-policy": {
+			generatedObject("another-policy", "not-ours"),
+		},
 	}}
 	desired := fixedDesired{wanted: generation.Set{
 		referenceOf("ResourceQuota", "demo", "wanted"): {},
 	}}
 
-	report, err := reconcilerWith(t, desired, reaper, pruningPolicy()).
-		Reconcile(context.Background(), pruningPolicy())
+	reports, err := reconcilerWith(t, desired, reaper, pruningPolicy()).ReconcileAll(context.Background())
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if report.Wanted != 1 || report.Existing != 2 || report.Deleted != 1 {
-		t.Errorf("got %+v, expected 1 wanted, 2 existing and 1 deleted", report)
+	if len(reports) != 1 {
+		t.Fatalf("got %d reports, expected one", len(reports))
 	}
+	if reports[0].Wanted != 1 || reports[0].Existing != 2 || reports[0].Deleted != 1 {
+		t.Errorf("got %+v, expected 1 wanted, 2 existing and 1 deleted", reports[0])
+	}
+
+	// The objects of another policy are not even looked at
 	if len(reaper.deleted) != 1 || reaper.deleted[0].Reference.Name != "orphan" {
 		t.Errorf("got %v, expected only the orphan to be deleted", reaper.deleted)
 	}
 }
 
 func TestReconcileDoesNothingWhenThePolicyDidNotAskForIt(t *testing.T) {
-	reaper := &spyReaper{existing: []cascade.Object{generatedObject("orphan")}}
+	reaper := &spyReaper{existing: map[string][]cascade.Object{
+		"namespace-baseline": {generatedObject("namespace-baseline", "orphan")},
+	}}
 
 	// The same policy, without 'pruneOrphans'
-	report, err := reconcilerWith(t, fixedDesired{}, reaper, policy(quota)).
-		Reconcile(context.Background(), policy(quota))
+	reports, err := reconcilerWith(t, fixedDesired{}, reaper, policy(quota)).
+		ReconcileAll(context.Background())
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if report.Deleted != 0 || len(reaper.deleted) != 0 {
-		t.Errorf("got %+v and %v deleted, expected nothing", report, reaper.deleted)
+	if len(reports) != 0 {
+		t.Errorf("got %+v, expected no report: the policy does not prune", reports)
+	}
+	if len(reaper.deleted) != 0 {
+		t.Errorf("got %v deleted, expected nothing", reaper.deleted)
 	}
 }
 
 func TestReconcileDeletesNothingWhenTheWantedSetCannotBeComputed(t *testing.T) {
 	// The canary: an empty wanted set would delete everything the policy ever wrote
-	reaper := &spyReaper{existing: []cascade.Object{
-		generatedObject("still-wanted"),
-		generatedObject("also-wanted"),
+	reaper := &spyReaper{existing: map[string][]cascade.Object{
+		"namespace-baseline": {
+			generatedObject("namespace-baseline", "still-wanted"),
+			generatedObject("namespace-baseline", "also-wanted"),
+		},
 	}}
-	desired := fixedDesired{err: errors.New("the watch is not ready")}
+	desired := fixedDesired{broken: map[string]bool{"namespace-baseline": true}}
 
 	report, err := reconcilerWith(t, desired, reaper, pruningPolicy()).
-		Reconcile(context.Background(), pruningPolicy())
+		ReconcileAll(context.Background())
 
 	if err == nil {
 		t.Fatal("expected the failure to be reported")
@@ -137,7 +159,7 @@ func TestReconcileDeletesNothingWhenTheWantedSetCannotBeComputed(t *testing.T) {
 	if len(reaper.deleted) != 0 {
 		t.Errorf("got %v deleted, expected nothing", reaper.deleted)
 	}
-	if report.Deleted != 0 {
+	if len(report) != 1 || report[0].Deleted != 0 {
 		t.Errorf("got %+v, expected nothing deleted", report)
 	}
 }
@@ -147,7 +169,7 @@ func TestReconcileDeletesNothingWhenTheClusterCannotBeListed(t *testing.T) {
 	desired := fixedDesired{wanted: generation.Set{}}
 
 	_, err := reconcilerWith(t, desired, reaper, pruningPolicy()).
-		Reconcile(context.Background(), pruningPolicy())
+		ReconcileAll(context.Background())
 
 	if err == nil {
 		t.Fatal("expected the failure to be reported")
@@ -157,46 +179,56 @@ func TestReconcileDeletesNothingWhenTheClusterCannotBeListed(t *testing.T) {
 	}
 }
 
-func TestReconcileAllReportsWhatEachPolicyDid(t *testing.T) {
-	reaper := &spyReaper{existing: []cascade.Object{generatedObject("orphan")}}
-	desired := fixedDesired{wanted: generation.Set{}}
-
+func TestReconcileAllPrunesEveryPolicyThatAsksForIt(t *testing.T) {
 	pruning := pruningPolicy()
+
 	keeping := policy(quota)
 	keeping.Name = "keeping"
 
-	reports, err := reconcilerWith(t, desired, reaper, pruning, keeping).
+	reaper := &spyReaper{existing: map[string][]cascade.Object{
+		"namespace-baseline": {generatedObject("namespace-baseline", "orphan")},
+		"keeping":            {generatedObject("keeping", "still-there")},
+	}}
+
+	reports, err := reconcilerWith(t, fixedDesired{wanted: generation.Set{}}, reaper, pruning, keeping).
 		ReconcileAll(context.Background())
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(reports) != 2 {
-		t.Fatalf("got %d reports, expected one per policy", len(reports))
+	if len(reports) != 1 || reports[0].Policy != pruning.Name {
+		t.Fatalf("got %+v, expected a report for %s only", reports, pruning.Name)
 	}
 
-	// Both policies share the same object in the store, and only one asks for the prune
-	deleted := 0
-	for _, report := range reports {
-		deleted += report.Deleted
-	}
-	if deleted != 1 {
-		t.Errorf("got %d objects deleted, expected one", deleted)
+	if len(reaper.deleted) != 1 || reaper.deleted[0].Reference.Name != "orphan" {
+		t.Errorf("got %v, expected only the orphan of the pruning policy", reaper.deleted)
 	}
 }
 
 func TestReconcileAllNamesThePolicyItCouldNotReconcile(t *testing.T) {
-	reaper := &spyReaper{}
-	desired := fixedDesired{err: errors.New("the watch is not ready")}
-
 	pruning := pruningPolicy()
+	desired := fixedDesired{broken: map[string]bool{pruning.Name: true}}
 
-	_, err := reconcilerWith(t, desired, reaper, pruning).ReconcileAll(context.Background())
+	_, err := reconcilerWith(t, desired, &spyReaper{}, pruning).ReconcileAll(context.Background())
 
 	if err == nil {
 		t.Fatal("expected the failure to be reported")
 	}
 	if !strings.Contains(err.Error(), pruning.Name) {
 		t.Errorf("got %q, expected the error to name the policy", err)
+	}
+}
+
+func TestReconcileAllDoesNothingWhenNoPolicyPrunes(t *testing.T) {
+	reaper := &spyReaper{}
+
+	reports, err := reconcilerWith(t, fixedDesired{}, reaper, policy(quota)).
+		ReconcileAll(context.Background())
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(reports) != 0 {
+		t.Errorf("got %+v, expected no report", reports)
 	}
 }

@@ -303,7 +303,7 @@ func TestResourceTypesLeavesOutSubresourcesAndEvents(t *testing.T) {
 func TestSelectorFor(t *testing.T) {
 	selector := selectorFor("ClusterGenerationPolicy", "my-policy")
 
-	expected := "admitik.dev/managed-by=admitik,admitik.dev/policy=my-policy,admitik.dev/policy-kind=ClusterGenerationPolicy"
+	expected := "admitik.dev/managed-by=admitik,admitik.dev/policy-kind=ClusterGenerationPolicy,admitik.dev/policy=my-policy"
 	if selector != expected {
 		t.Errorf("got %q, expected %q", selector, expected)
 	}

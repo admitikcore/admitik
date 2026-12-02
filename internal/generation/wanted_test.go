@@ -133,6 +133,28 @@ func TestWantedLeavesOutTheObjectsThatDoNotPassTheConditions(t *testing.T) {
 	}
 }
 
+func TestWantedLeavesOutTheObjectsOnTheirWayOut(t *testing.T) {
+	terminating := namespace("team-a")
+	terminating["metadata"].(map[string]any)["deletionTimestamp"] = "2026-12-02T10:00:00Z"
+
+	desired := &generation.Desired{
+		Renderer: testRenderer(t),
+		Watches: fakeWatches{objects: map[informer.Scope][]map[string]any{
+			namespacesScope: {terminating},
+		}},
+	}
+
+	wanted, err := desired.For(desiredPolicy(perNamespace))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// The namespace is going away, so what it wanted goes away with it
+	if len(wanted) != 0 {
+		t.Errorf("got %d wanted objects, expected none: %v", len(wanted), wanted)
+	}
+}
+
 func TestWantedIsEmptyWhenThePolicyWatchesNothingThatExists(t *testing.T) {
 	desired := &generation.Desired{
 		Renderer: testRenderer(t),

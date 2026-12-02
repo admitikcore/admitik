@@ -544,22 +544,14 @@ func main() {
 	// Init the orphan prune. It deletes what a generation policy wrote and no longer generates,
 	// for the policies that ask for it. Leader only, so only one replica deletes
 	if generationPruneInterval > 0 {
-		generationReconciler := &generation.Reconciler{
+		pruneDependencies := generationPruneDependencies{
 			Policies: clusterGenerationPolicyReg,
-			Desired: &generation.Desired{
-				Renderer: generationRenderer,
-				Watches:  informersPool,
-			},
-			Reaper: cascade.New(globals.Application.KubeRawClient,
-				globals.Application.KubeDiscoveryClient),
+			Renderer: generationRenderer,
+			Watches:  informersPool,
+			Metrics:  telemetryRecorder,
+			Client:   clientRates{QPS: kubeClientQps, Burst: kubeClientBurst},
 		}
-
-		runner := generation.Runner{
-			Interval:   generationPruneInterval,
-			Reconciler: generationReconciler,
-			Metrics:    telemetryRecorder,
-		}
-		if err = mgr.Add(runner); err != nil {
+		if err = addGenerationPrune(mgr, generationPruneInterval, pruneDependencies); err != nil {
 			setupLog.Error(err, "failed adding the generation prune to the manager")
 			os.Exit(1)
 		}
@@ -617,4 +609,56 @@ func newEngines() (*template.Registry, error) {
 		starlark.New(),
 		plain.New(),
 	), nil
+}
+
+// generatedPolicyStore is the registry the prune reads the policies from
+type generatedPolicyStore = *policyStore.PolicyStore[*v1alpha1.ClusterGenerationPolicy]
+
+// clientRates is how much the controller is allowed to talk to the API server
+type clientRates struct {
+	QPS   float64
+	Burst int
+}
+
+// generationPruneDependencies is what the orphan prune needs to run
+type generationPruneDependencies struct {
+	Policies generatedPolicyStore
+	Renderer *generation.Renderer
+	Watches  generation.Watches
+	Metrics  *telemetry.Recorder
+	Client   clientRates
+}
+
+// addGenerationPrune adds the worker that deletes the objects a generation policy generated and
+// no longer generates. It sweeps every resource type of the cluster on each pass, so it gets its
+// own client: those requests must not eat the rate budget of the client that writes the objects
+func addGenerationPrune(
+	mgr ctrl.Manager, interval time.Duration, dependencies generationPruneDependencies) error {
+
+	rawClient, _, discoveryClient, err := globals.NewKubernetesClient(&rest.Config{
+		QPS:   float32(dependencies.Client.QPS),
+		Burst: dependencies.Client.Burst,
+	})
+	if err != nil {
+		return fmt.Errorf("error setting up the clients of the generation prune: %w", err)
+	}
+
+	runner := generation.Runner{
+		Interval: interval,
+		Reconciler: &generation.Reconciler{
+			Policies: dependencies.Policies,
+			Desired: &generation.Desired{
+				Renderer: dependencies.Renderer,
+				Watches:  dependencies.Watches,
+			},
+			Reaper: cascade.New(rawClient, discoveryClient),
+		},
+		Metrics: dependencies.Metrics,
+	}
+
+	if err = mgr.Add(runner); err != nil {
+		return fmt.Errorf("error adding the generation prune to the manager: %w", err)
+	}
+
+	return nil
 }

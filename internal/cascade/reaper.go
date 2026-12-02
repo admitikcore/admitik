@@ -49,6 +49,9 @@ type Object struct {
 	// Reference identifies the object
 	Reference common.ObjectRef
 
+	// PolicyName is the policy that wrote it, as its label says
+	PolicyName string
+
 	// Resource is the resource type the object belongs to
 	Resource schema.GroupVersionResource
 
@@ -70,12 +73,30 @@ func New(client dynamic.Interface, discoveryClient discovery.DiscoveryInterface)
 	return &Reaper{client: client, discovery: discoveryClient}
 }
 
+// ListByPolicy returns every object written by a policy of that kind, grouped by policy name.
+// It is one sweep for the whole kind, so a pass over several policies does not repeat it
+func (r *Reaper) ListByPolicy(ctx context.Context, policyKind string) (map[string][]Object, error) {
+
+	objects, err := r.listEverywhere(ctx, ObjectsOfKindSelector(policyKind))
+
+	grouped := map[string][]Object{}
+	for _, object := range objects {
+		grouped[object.PolicyName] = append(grouped[object.PolicyName], object)
+	}
+
+	return grouped, err
+}
+
 // List returns every object labelled with the policy
 func (r *Reaper) List(ctx context.Context, policyKind, policyName string) ([]Object, error) {
+	return r.listEverywhere(ctx, selectorFor(policyKind, policyName))
+}
+
+// listEverywhere sweeps every resource type looking for the objects that match the selector
+func (r *Reaper) listEverywhere(ctx context.Context, selector string) ([]Object, error) {
 
 	resources, resourcesErr := r.resourceTypes()
 
-	selector := selectorFor(policyKind, policyName)
 	listed := []Object{}
 	var listErrors []error
 
@@ -90,6 +111,7 @@ func (r *Reaper) List(ctx context.Context, policyKind, policyName string) ([]Obj
 		for _, object := range objects {
 			listed = append(listed, Object{
 				Reference:  common.ObjectRefOfObject(object),
+				PolicyName: policyNameOf(object),
 				Resource:   resource.GroupVersionResource,
 				Namespaced: resource.Namespaced,
 				UID:        uidOf(object),
@@ -217,14 +239,39 @@ func (r *Reaper) list(ctx context.Context, gvr schema.GroupVersionResource, sele
 	}
 }
 
-// selectorFor returns the label selector that matches what a policy wrote
+// selectorFor returns the label selector that matches what one policy wrote
 func selectorFor(policyKind, policyName string) string {
 
 	return strings.Join([]string{
-		v1alpha1.ManagedByLabel + "=" + v1alpha1.ManagedByValue,
+		ObjectsOfKindSelector(policyKind),
 		v1alpha1.PolicyLabel + "=" + policyName,
+	}, ",")
+}
+
+// ObjectsOfKindSelector returns the label selector that matches what any policy of that kind wrote
+func ObjectsOfKindSelector(policyKind string) string {
+
+	return strings.Join([]string{
+		v1alpha1.ManagedByLabel + "=" + v1alpha1.ManagedByValue,
 		v1alpha1.PolicyKindLabel + "=" + policyKind,
 	}, ",")
+}
+
+// policyNameOf returns the policy label of a listed object
+func policyNameOf(object map[string]any) string {
+
+	metadata, isMap := object["metadata"].(map[string]any)
+	if !isMap {
+		return ""
+	}
+
+	labels, isMap := metadata["labels"].(map[string]any)
+	if !isMap {
+		return ""
+	}
+
+	name, _ := labels[v1alpha1.PolicyLabel].(string)
+	return name
 }
 
 // groupAndVersion splits a discovery group version, where the core group comes without a group

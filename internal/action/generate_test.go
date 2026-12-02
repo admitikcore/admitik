@@ -78,7 +78,7 @@ func testEngines(t *testing.T) *template.Registry {
 	)
 }
 
-func newTestWriter(t *testing.T) *kubeapply.Writer {
+func newTestWriter(t *testing.T) (*kubeapply.Writer, *dynamicFake.FakeDynamicClient) {
 	t.Helper()
 
 	mapper := meta.NewDefaultRESTMapper(nil)
@@ -94,7 +94,7 @@ func newTestWriter(t *testing.T) *kubeapply.Writer {
 		map[schema.GroupVersionResource]string{{Version: "v1", Resource: "configmaps"}: "ConfigMapList"},
 	)
 
-	return kubeapply.NewWriter(client, mapper)
+	return kubeapply.NewWriter(client, mapper), client
 }
 
 func generationPolicy(template string, conditions ...v1alpha1.ConditionT) *v1alpha1.ClusterGenerationPolicy {
@@ -121,12 +121,13 @@ func newTestGenerate(t *testing.T, policy *v1alpha1.ClusterGenerationPolicy) *Ge
 	store.Store.AddOrUpdateResource(watched, policy)
 
 	engines := testEngines(t)
+	writer, _ := newTestWriter(t)
 
 	return NewGenerate(GenerateDependencies{
 		Policies: store,
 		Renderer: generation.NewRenderer(
 			evaluator.New(engines, informer.NewPool(&ctx, nil, 0)), engines),
-		Writer: newTestWriter(t),
+		Writer: writer,
 	})
 }
 
@@ -166,6 +167,73 @@ func TestGenerateWritesTheRenderedObject(t *testing.T) {
 	// The line is about the object that was written, not the one that triggered the policy
 	if line.Object.Kind != "ConfigMap" || line.Object.Name != "generated" || line.Object.Namespace != "default" {
 		t.Errorf("got %+v as the object, expected the generated ConfigMap", line.Object)
+	}
+}
+
+func TestGenerateWritesNothingWhenTheTriggerIsGone(t *testing.T) {
+	policy := generationPolicy(generatedConfigMap)
+
+	ctx := context.Background()
+	store := policystore.NewPolicyStore[*v1alpha1.ClusterGenerationPolicy]()
+	store.Store.AddOrUpdateResource(watched, policy)
+
+	engines := testEngines(t)
+	writer, client := newTestWriter(t)
+
+	action := NewGenerate(GenerateDependencies{
+		Policies: store,
+		Renderer: generation.NewRenderer(
+			evaluator.New(engines, informer.NewPool(&ctx, nil, 0)), engines),
+		Writer: writer,
+	})
+
+	line := singleLine(t, action.generate(ctx, policy, "DELETE", watch.Deleted,
+		[]map[string]any{watchedObject()}).lines)
+
+	if line.Result != telemetry.OutcomeSkipped {
+		t.Errorf("got %q as the result, expected %q", line.Result, telemetry.OutcomeSkipped)
+	}
+	if line.Object.Kind != "Namespace" {
+		t.Errorf("got %+v, expected the line to be about the deleted object", line.Object)
+	}
+
+	// The canary: the object is not written again
+	if _, err := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).
+		Namespace("default").Get(ctx, "generated", metav1.GetOptions{}); err == nil {
+		t.Errorf("the object was written for a deleted trigger")
+	}
+}
+
+func TestGenerateWritesNothingWhenTheTriggerIsOnItsWayOut(t *testing.T) {
+	policy := generationPolicy(generatedConfigMap)
+
+	ctx := context.Background()
+	store := policystore.NewPolicyStore[*v1alpha1.ClusterGenerationPolicy]()
+	store.Store.AddOrUpdateResource(watched, policy)
+
+	engines := testEngines(t)
+	writer, client := newTestWriter(t)
+
+	action := NewGenerate(GenerateDependencies{
+		Policies: store,
+		Renderer: generation.NewRenderer(
+			evaluator.New(engines, informer.NewPool(&ctx, nil, 0)), engines),
+		Writer: writer,
+	})
+
+	// A namespace being deleted keeps reporting updates until it is gone
+	terminating := watchedObject()
+	terminating["metadata"].(map[string]any)["deletionTimestamp"] = "2026-12-02T10:00:00Z"
+
+	line := singleLine(t, action.generate(ctx, policy, "UPDATE", watch.Modified,
+		[]map[string]any{terminating, watchedObject()}).lines)
+
+	if line.Result != telemetry.OutcomeSkipped {
+		t.Errorf("got %q as the result, expected %q", line.Result, telemetry.OutcomeSkipped)
+	}
+	if _, err := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).
+		Namespace("default").Get(ctx, "generated", metav1.GetOptions{}); err == nil {
+		t.Errorf("the object was written for a trigger on its way out")
 	}
 }
 

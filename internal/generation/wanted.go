@@ -88,6 +88,12 @@ func (d *Desired) For(policy *v1alpha1.ClusterGenerationPolicy) (Set, error) {
 
 		for _, object := range d.Watches.Snapshot(scope).Objects {
 
+			// An object on its way out does not want anything: its generated objects are
+			// reaped now, not when its last finalizer is done
+			if BeingDeleted(*object) {
+				continue
+			}
+
 			result := d.Renderer.Render(policy, Event{Type: watch.Added, Object: *object})
 			if err := errors.Join(result.Err, result.SourcesErr); err != nil {
 				return nil, fmt.Errorf("object %s: %w",
@@ -106,6 +112,18 @@ func (d *Desired) For(policy *v1alpha1.ClusterGenerationPolicy) (Set, error) {
 	}
 
 	return wanted, nil
+}
+
+// BeingDeleted reports whether the object carries a deletion timestamp, so it is on its way out
+func BeingDeleted(object map[string]any) bool {
+
+	metadata, isMap := object["metadata"].(map[string]any)
+	if !isMap {
+		return false
+	}
+
+	deletionTimestamp, exists := metadata["deletionTimestamp"]
+	return exists && deletionTimestamp != nil && deletionTimestamp != ""
 }
 
 // scopesOf returns the watches a policy needs filled: the objects it watches and its sources

@@ -38,7 +38,7 @@ type DesiredSet interface {
 
 // Reaper lists and deletes the objects a policy wrote. cascade.Reaper implements it
 type Reaper interface {
-	List(ctx context.Context, policyKind, policyName string) ([]cascade.Object, error)
+	ListByPolicy(ctx context.Context, policyKind string) (map[string][]cascade.Object, error)
 	Delete(ctx context.Context, objects []cascade.Object) (int, error)
 }
 
@@ -58,19 +58,54 @@ type Report struct {
 	Duration time.Duration
 }
 
-// Reconcile prunes the orphans of one policy: the objects it wrote that it does not want anymore.
-// It does nothing when the policy did not ask for it.
-//
-// Nothing is deleted when the objects the policy watches cannot be read: a partial view of them
-// would make everything it wrote look like an orphan
-func (r *Reconciler) Reconcile(ctx context.Context, policy *v1alpha1.ClusterGenerationPolicy) (Report, error) {
+// ReconcileAll prunes the orphans of every policy. The labelled objects of the whole kind are
+// listed once, then each policy compares them with what it wants
+func (r *Reconciler) ReconcileAll(ctx context.Context) ([]Report, error) {
+
+	policies := r.Policies.GetPolicies()
+
+	pruning := []*v1alpha1.ClusterGenerationPolicy{}
+	for _, policy := range policies {
+		if policy.Spec.PruneOrphans {
+			pruning = append(pruning, policy)
+		}
+	}
+
+	if len(pruning) == 0 {
+		return []Report{}, nil
+	}
+
+	// One sweep for every policy of the pass. When it fails nothing is deleted for anybody: an
+	// empty list would make everything look like an orphan
+	existing, err := r.Reaper.ListByPolicy(ctx, PolicyKind)
+	if err != nil {
+		return reportsOf(pruning), err
+	}
+
+	reports := []Report{}
+	var reconcileErrors []error
+
+	for _, policy := range pruning {
+
+		report, reconcileErr := r.prune(ctx, policy, existing[policy.Name])
+		if reconcileErr != nil {
+			reconcileErrors = append(reconcileErrors, fmt.Errorf("%s: %w", policy.Name, reconcileErr))
+		}
+
+		reports = append(reports, report)
+	}
+
+	return reports, errors.Join(reconcileErrors...)
+}
+
+// prune deletes the objects the policy wrote and does not want anymore. Nothing is deleted when
+// what it wants cannot be computed: a partial view would make everything look like an orphan
+func (r *Reconciler) prune(
+	ctx context.Context, policy *v1alpha1.ClusterGenerationPolicy, existing []cascade.Object,
+) (Report, error) {
 
 	started := time.Now()
-	report := Report{Policy: policy.Name}
-
-	if !policy.Spec.PruneOrphans {
-		return report, nil
-	}
+	report := Report{Policy: policy.Name, Existing: len(existing)}
 
 	wanted, err := r.Desired.For(policy)
 	if err != nil {
@@ -78,13 +113,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, policy *v1alpha1.ClusterGene
 		return report, err
 	}
 	report.Wanted = len(wanted)
-
-	existing, err := r.Reaper.List(ctx, PolicyKind, policy.Name)
-	if err != nil {
-		report.Duration = time.Since(started)
-		return report, err
-	}
-	report.Existing = len(existing)
 
 	orphans := []cascade.Object{}
 	for _, object := range existing {
@@ -101,21 +129,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, policy *v1alpha1.ClusterGene
 	return report, err
 }
 
-// ReconcileAll prunes the orphans of every policy, one after another
-func (r *Reconciler) ReconcileAll(ctx context.Context) ([]Report, error) {
+// reportsOf returns one report per policy, so the pass reports the policies it could not reach
+func reportsOf(policies []*v1alpha1.ClusterGenerationPolicy) []Report {
 
-	reports := []Report{}
-	var reconcileErrors []error
-
-	for _, policy := range r.Policies.GetPolicies() {
-
-		report, err := r.Reconcile(ctx, policy)
-		if err != nil {
-			reconcileErrors = append(reconcileErrors, fmt.Errorf("%s: %w", policy.Name, err))
-		}
-
-		reports = append(reports, report)
+	reports := make([]Report, 0, len(policies))
+	for _, policy := range policies {
+		reports = append(reports, Report{Policy: policy.Name})
 	}
 
-	return reports, errors.Join(reconcileErrors...)
+	return reports
 }
