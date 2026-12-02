@@ -35,6 +35,7 @@ import (
 	"github.com/admitikcore/admitik/api/v1alpha1"
 	"github.com/admitikcore/admitik/internal/common"
 	"github.com/admitikcore/admitik/internal/evaluator"
+	"github.com/admitikcore/admitik/internal/generation"
 	"github.com/admitikcore/admitik/internal/informer"
 	"github.com/admitikcore/admitik/internal/kubeapply"
 	"github.com/admitikcore/admitik/internal/policystore"
@@ -77,7 +78,7 @@ func testEngines(t *testing.T) *template.Registry {
 	)
 }
 
-func newTestWriter(t *testing.T) *kubeapply.Writer {
+func newTestWriter(t *testing.T) (*kubeapply.Writer, *dynamicFake.FakeDynamicClient) {
 	t.Helper()
 
 	mapper := meta.NewDefaultRESTMapper(nil)
@@ -93,7 +94,7 @@ func newTestWriter(t *testing.T) *kubeapply.Writer {
 		map[schema.GroupVersionResource]string{{Version: "v1", Resource: "configmaps"}: "ConfigMapList"},
 	)
 
-	return kubeapply.NewWriter(client, mapper)
+	return kubeapply.NewWriter(client, mapper), client
 }
 
 func generationPolicy(template string, conditions ...v1alpha1.ConditionT) *v1alpha1.ClusterGenerationPolicy {
@@ -104,9 +105,9 @@ func generationPolicy(template string, conditions ...v1alpha1.ConditionT) *v1alp
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "namespaces"},
 			}},
 			Conditions: conditions,
-			Object: v1alpha1.ObjectT{
+			Objects: []v1alpha1.ObjectT{{
 				Definition: v1alpha1.ObjectDefinitionT{Engine: "plain", Template: template},
-			},
+			}},
 		},
 	}
 }
@@ -119,12 +120,26 @@ func newTestGenerate(t *testing.T, policy *v1alpha1.ClusterGenerationPolicy) *Ge
 	store := policystore.NewPolicyStore[*v1alpha1.ClusterGenerationPolicy]()
 	store.Store.AddOrUpdateResource(watched, policy)
 
+	engines := testEngines(t)
+	writer, _ := newTestWriter(t)
+
 	return NewGenerate(GenerateDependencies{
-		Policies:  store,
-		Evaluator: evaluator.New(testEngines(t), informer.NewPool(&ctx, nil, 0)),
-		Engines:   testEngines(t),
-		Writer:    newTestWriter(t),
+		Policies: store,
+		Renderer: generation.NewRenderer(
+			evaluator.New(engines, informer.NewPool(&ctx, nil, 0)), engines),
+		Writer: writer,
 	})
+}
+
+// singleLine returns the only decision line of a policy, or fails when there is more than one
+func singleLine(t *testing.T, lines []telemetry.DecisionLine) telemetry.DecisionLine {
+	t.Helper()
+
+	if len(lines) != 1 {
+		t.Fatalf("got %d decision lines, expected one", len(lines))
+	}
+
+	return lines[0]
 }
 
 func watchedObject() map[string]any {
@@ -138,18 +153,16 @@ func watchedObject() map[string]any {
 func TestGenerateWritesTheRenderedObject(t *testing.T) {
 	action := newTestGenerate(t, generationPolicy(generatedConfigMap))
 
-	line := &telemetry.DecisionLine{}
-	outcome, reason, _, err := action.generate(context.Background(),
-		generationPolicy(generatedConfigMap), watch.Added, []map[string]any{watchedObject()}, line)
+	lines := action.generate(context.Background(),
+		generationPolicy(generatedConfigMap), "CREATE", watch.Added,
+		[]map[string]any{watchedObject()}).lines
 
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	line := singleLine(t, lines)
+	if line.Result != telemetry.OutcomeGenerated {
+		t.Errorf("got %q as the result, expected %q", line.Result, telemetry.OutcomeGenerated)
 	}
-	if outcome != telemetry.OutcomeGenerated {
-		t.Errorf("got %q as the result, expected %q", outcome, telemetry.OutcomeGenerated)
-	}
-	if reason != telemetry.ReasonNone {
-		t.Errorf("got %q as the reason, expected %q", reason, telemetry.ReasonNone)
+	if line.Reason != telemetry.ReasonNone {
+		t.Errorf("got %q as the reason, expected %q", line.Reason, telemetry.ReasonNone)
 	}
 	// The line is about the object that was written, not the one that triggered the policy
 	if line.Object.Kind != "ConfigMap" || line.Object.Name != "generated" || line.Object.Namespace != "default" {
@@ -157,27 +170,89 @@ func TestGenerateWritesTheRenderedObject(t *testing.T) {
 	}
 }
 
+func TestGenerateWritesNothingWhenTheTriggerIsGone(t *testing.T) {
+	policy := generationPolicy(generatedConfigMap)
+
+	ctx := context.Background()
+	store := policystore.NewPolicyStore[*v1alpha1.ClusterGenerationPolicy]()
+	store.Store.AddOrUpdateResource(watched, policy)
+
+	engines := testEngines(t)
+	writer, client := newTestWriter(t)
+
+	action := NewGenerate(GenerateDependencies{
+		Policies: store,
+		Renderer: generation.NewRenderer(
+			evaluator.New(engines, informer.NewPool(&ctx, nil, 0)), engines),
+		Writer: writer,
+	})
+
+	line := singleLine(t, action.generate(ctx, policy, "DELETE", watch.Deleted,
+		[]map[string]any{watchedObject()}).lines)
+
+	if line.Result != telemetry.OutcomeSkipped {
+		t.Errorf("got %q as the result, expected %q", line.Result, telemetry.OutcomeSkipped)
+	}
+	if line.Object.Kind != "Namespace" {
+		t.Errorf("got %+v, expected the line to be about the deleted object", line.Object)
+	}
+
+	// The canary: the object is not written again
+	if _, err := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).
+		Namespace("default").Get(ctx, "generated", metav1.GetOptions{}); err == nil {
+		t.Errorf("the object was written for a deleted trigger")
+	}
+}
+
+func TestGenerateWritesNothingWhenTheTriggerIsOnItsWayOut(t *testing.T) {
+	policy := generationPolicy(generatedConfigMap)
+
+	ctx := context.Background()
+	store := policystore.NewPolicyStore[*v1alpha1.ClusterGenerationPolicy]()
+	store.Store.AddOrUpdateResource(watched, policy)
+
+	engines := testEngines(t)
+	writer, client := newTestWriter(t)
+
+	action := NewGenerate(GenerateDependencies{
+		Policies: store,
+		Renderer: generation.NewRenderer(
+			evaluator.New(engines, informer.NewPool(&ctx, nil, 0)), engines),
+		Writer: writer,
+	})
+
+	// A namespace being deleted keeps reporting updates until it is gone
+	terminating := watchedObject()
+	terminating["metadata"].(map[string]any)["deletionTimestamp"] = "2026-12-02T10:00:00Z"
+
+	line := singleLine(t, action.generate(ctx, policy, "UPDATE", watch.Modified,
+		[]map[string]any{terminating, watchedObject()}).lines)
+
+	if line.Result != telemetry.OutcomeSkipped {
+		t.Errorf("got %q as the result, expected %q", line.Result, telemetry.OutcomeSkipped)
+	}
+	if _, err := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).
+		Namespace("default").Get(ctx, "generated", metav1.GetOptions{}); err == nil {
+		t.Errorf("the object was written for a trigger on its way out")
+	}
+}
+
 func TestGenerateSkipsAnObjectThatAlreadyExists(t *testing.T) {
 	action := newTestGenerate(t, generationPolicy(generatedConfigMap))
 	policy := generationPolicy(generatedConfigMap)
 
-	if _, _, _, err := action.generate(context.Background(), policy,
-		watch.Added, []map[string]any{watchedObject()}, &telemetry.DecisionLine{}); err != nil {
-		t.Fatalf("unexpected error in the first generation: %v", err)
-	}
+	action.generate(context.Background(), policy, "CREATE", watch.Added,
+		[]map[string]any{watchedObject()})
 
 	// The second pass finds the object already there and 'overwriteExisting' is disabled
-	outcome, reason, _, err := action.generate(context.Background(), policy,
-		watch.Added, []map[string]any{watchedObject()}, &telemetry.DecisionLine{})
+	line := singleLine(t, action.generate(context.Background(), policy, "CREATE", watch.Added,
+		[]map[string]any{watchedObject()}).lines)
 
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if line.Result != telemetry.OutcomeSkipped {
+		t.Errorf("got %q as the outcome, expected %q", line.Result, telemetry.OutcomeSkipped)
 	}
-	if outcome != telemetry.OutcomeSkipped {
-		t.Errorf("got %q as the outcome, expected %q", outcome, telemetry.OutcomeSkipped)
-	}
-	if reason != telemetry.ReasonNone {
-		t.Errorf("got %q as the reason, expected %q", reason, telemetry.ReasonNone)
+	if line.Reason != telemetry.ReasonNone {
+		t.Errorf("got %q as the reason, expected %q", line.Reason, telemetry.ReasonNone)
 	}
 }
 
@@ -191,18 +266,14 @@ func TestGenerateSkipsAPolicyWhoseConditionsAreNotMet(t *testing.T) {
 
 	action := newTestGenerate(t, policy)
 
-	line := &telemetry.DecisionLine{}
-	outcome, reason, _, err := action.generate(context.Background(), policy,
-		watch.Added, []map[string]any{watchedObject()}, line)
+	line := singleLine(t, action.generate(context.Background(), policy, "CREATE", watch.Added,
+		[]map[string]any{watchedObject()}).lines)
 
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if line.Result != telemetry.OutcomeSkipped {
+		t.Errorf("got %q as the result, expected %q", line.Result, telemetry.OutcomeSkipped)
 	}
-	if outcome != telemetry.OutcomeSkipped {
-		t.Errorf("got %q as the result, expected %q", outcome, telemetry.OutcomeSkipped)
-	}
-	if reason != telemetry.ReasonConditions {
-		t.Errorf("got %q as the reason, expected %q", reason, telemetry.ReasonConditions)
+	if line.Reason != telemetry.ReasonConditions {
+		t.Errorf("got %q as the reason, expected %q", line.Reason, telemetry.ReasonConditions)
 	}
 	// Nothing was written, so the line stays about the object that triggered the policy
 	if line.Object.Kind != "Namespace" || line.Object.Name != "demo" {
@@ -215,17 +286,17 @@ func TestGenerateFailsWhenTheRenderedObjectIsNotYAML(t *testing.T) {
 
 	action := newTestGenerate(t, policy)
 
-	outcome, reason, _, err := action.generate(context.Background(), policy,
-		watch.Added, []map[string]any{watchedObject()}, &telemetry.DecisionLine{})
+	line := singleLine(t, action.generate(context.Background(), policy, "CREATE", watch.Added,
+		[]map[string]any{watchedObject()}).lines)
 
-	if err == nil {
+	if line.Err == nil {
 		t.Fatal("expected an error")
 	}
-	if outcome != telemetry.OutcomeFailed {
-		t.Errorf("got %q as the outcome, expected %q", outcome, telemetry.OutcomeFailed)
+	if line.Result != telemetry.OutcomeFailed {
+		t.Errorf("got %q as the outcome, expected %q", line.Result, telemetry.OutcomeFailed)
 	}
-	if reason != telemetry.ReasonTemplate {
-		t.Errorf("got %q as the reason, expected %q", reason, telemetry.ReasonTemplate)
+	if line.Reason != telemetry.ReasonTemplate {
+		t.Errorf("got %q as the reason, expected %q", line.Reason, telemetry.ReasonTemplate)
 	}
 }
 
@@ -273,15 +344,14 @@ metadata:
 
 	action := newTestGenerate(t, policy)
 
-	line := &telemetry.DecisionLine{}
-	outcome, reason, _, err := action.generate(context.Background(), policy, watch.Added,
-		[]map[string]any{watchedObject()}, line)
+	line := singleLine(t, action.generate(context.Background(), policy, "CREATE", watch.Added,
+		[]map[string]any{watchedObject()}).lines)
 
-	if err == nil {
+	if line.Err == nil {
 		t.Fatal("expected an error")
 	}
-	if outcome != telemetry.OutcomeFailed || reason != telemetry.ReasonApply {
-		t.Errorf("got %q/%q, expected failed/apply", outcome, reason)
+	if line.Result != telemetry.OutcomeFailed || line.Reason != telemetry.ReasonApply {
+		t.Errorf("got %q/%q, expected failed/apply", line.Result, line.Reason)
 	}
 	if line.Object.Kind != "DoesNotExist" || line.Object.Name != "ghost" {
 		t.Errorf("got %+v, expected the object it tried to write", line.Object)

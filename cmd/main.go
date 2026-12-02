@@ -52,6 +52,7 @@ import (
 	"github.com/admitikcore/admitik/internal/controller/clustervalidationpolicy"
 	"github.com/admitikcore/admitik/internal/controller/sources"
 	"github.com/admitikcore/admitik/internal/evaluator"
+	"github.com/admitikcore/admitik/internal/generation"
 	"github.com/admitikcore/admitik/internal/globals"
 	"github.com/admitikcore/admitik/internal/informer"
 	"github.com/admitikcore/admitik/internal/kubeapply"
@@ -119,6 +120,7 @@ func main() {
 	var cleanupWebhooks bool
 
 	var complianceScanInterval time.Duration
+	var generationPruneInterval time.Duration
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metric endpoint binds to. "+
 		"Use the port :8080. If not set, it will be 0 in order to disable the metrics server")
@@ -181,6 +183,11 @@ func main() {
 
 	flag.DurationVar(&complianceScanInterval, "compliance-scan-interval", 0,
 		"Interval between compliance scans over the objects that already exist. Zero disables them")
+
+	flag.DurationVar(&generationPruneInterval, "generation-prune-interval", 10*time.Minute,
+		"Interval between the passes that delete the objects a ClusterGenerationPolicy generated and "+
+			"no longer generates. Only the policies with 'pruneOrphans' enabled are affected. "+
+			"Zero disables the passes")
 
 	// Ref: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/log/zap@v0.21.0#Options.BindFlags
 	// Production by default: JSON at info level, which is what a log pipeline reads.
@@ -344,13 +351,16 @@ func main() {
 	// Evaluator used by every policy type to prepare its context and check its conditions
 	policyEvaluator := evaluator.New(engines, informersPool)
 
+	// Renders the objects of a ClusterGenerationPolicy. The action that writes them on events and
+	// the worker that prunes the orphans both use it
+	generationRenderer := generation.NewRenderer(policyEvaluator, engines)
+
 	// Action that renders and writes the objects of the ClusterGenerationPolicy resources
 	generateAction := action.NewGenerate(action.GenerateDependencies{
-		Policies:  clusterGenerationPolicyReg,
-		Evaluator: policyEvaluator,
-		Engines:   engines,
-		Writer:    kubeapply.NewWriter(globals.Application.KubeRawClient, mgr.GetRESTMapper()),
-		Metrics:   telemetryRecorder,
+		Policies: clusterGenerationPolicyReg,
+		Renderer: generationRenderer,
+		Writer:   kubeapply.NewWriter(globals.Application.KubeRawClient, mgr.GetRESTMapper()),
+		Metrics:  telemetryRecorder,
 	})
 
 	// Init internal registries controllers
@@ -364,7 +374,7 @@ func main() {
 		Options: clustergenerationpolicy.ClusterGenerationPolicyControllerOptions{},
 		Dependencies: clustergenerationpolicy.ClusterGenerationPolicyControllerDependencies{
 			ClusterGenerationPolicyRegistry: clusterGenerationPolicyReg,
-			Cascade: cascade.New(globals.Application.KubeRawClient,
+			Reaper: cascade.New(globals.Application.KubeRawClient,
 				globals.Application.KubeDiscoveryClient),
 		},
 	}).SetupWithManager(mgr); err != nil {
@@ -531,6 +541,22 @@ func main() {
 		}
 	}
 
+	// Init the orphan prune. It deletes what a generation policy wrote and no longer generates,
+	// for the policies that ask for it. Leader only, so only one replica deletes
+	if generationPruneInterval > 0 {
+		pruneDependencies := generationPruneDependencies{
+			Policies: clusterGenerationPolicyReg,
+			Renderer: generationRenderer,
+			Watches:  informersPool,
+			Metrics:  telemetryRecorder,
+			Client:   clientRates{QPS: kubeClientQps, Burst: kubeClientBurst},
+		}
+		if err = addGenerationPrune(mgr, generationPruneInterval, pruneDependencies); err != nil {
+			setupLog.Error(err, "failed adding the generation prune to the manager")
+			os.Exit(1)
+		}
+	}
+
 	// Publish how many policies are loaded, so losing all of them is visible without a request
 	policyCollector := telemetry.Collector{
 		Interval: 30 * time.Second,
@@ -583,4 +609,56 @@ func newEngines() (*template.Registry, error) {
 		starlark.New(),
 		plain.New(),
 	), nil
+}
+
+// generatedPolicyStore is the registry the prune reads the policies from
+type generatedPolicyStore = *policyStore.PolicyStore[*v1alpha1.ClusterGenerationPolicy]
+
+// clientRates is how much the controller is allowed to talk to the API server
+type clientRates struct {
+	QPS   float64
+	Burst int
+}
+
+// generationPruneDependencies is what the orphan prune needs to run
+type generationPruneDependencies struct {
+	Policies generatedPolicyStore
+	Renderer *generation.Renderer
+	Watches  generation.Watches
+	Metrics  *telemetry.Recorder
+	Client   clientRates
+}
+
+// addGenerationPrune adds the worker that deletes the objects a generation policy generated and
+// no longer generates. It sweeps every resource type of the cluster on each pass, so it gets its
+// own client: those requests must not eat the rate budget of the client that writes the objects
+func addGenerationPrune(
+	mgr ctrl.Manager, interval time.Duration, dependencies generationPruneDependencies) error {
+
+	rawClient, _, discoveryClient, err := globals.NewKubernetesClient(&rest.Config{
+		QPS:   float32(dependencies.Client.QPS),
+		Burst: dependencies.Client.Burst,
+	})
+	if err != nil {
+		return fmt.Errorf("error setting up the clients of the generation prune: %w", err)
+	}
+
+	runner := generation.Runner{
+		Interval: interval,
+		Reconciler: &generation.Reconciler{
+			Policies: dependencies.Policies,
+			Desired: &generation.Desired{
+				Renderer: dependencies.Renderer,
+				Watches:  dependencies.Watches,
+			},
+			Reaper: cascade.New(rawClient, discoveryClient),
+		},
+		Metrics: dependencies.Metrics,
+	}
+
+	if err = mgr.Add(runner); err != nil {
+		return fmt.Errorf("error adding the generation prune to the manager: %w", err)
+	}
+
+	return nil
 }

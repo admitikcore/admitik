@@ -101,6 +101,17 @@ var (
 		Name: "admitik_compliance_objects",
 		Help: "Objects evaluated by the last compliance scan, by policy, resource and result.",
 	}, []string{"policy", "resource", "result"})
+
+	pruned = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "admitik_pruned_objects_total",
+		Help: "Objects deleted by the orphan prune of a generation policy.",
+	}, []string{"policy"})
+
+	prune = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "admitik_prune_seconds",
+		Help:    "Time spent by one orphan prune pass over one policy.",
+		Buckets: []float64{0.01, 0.05, 0.1, 0.5, 1, 5, 15, 60, 300},
+	}, []string{"policy"})
 )
 
 // Recorder publishes what the policies do. A nil recorder discards everything, which is what
@@ -111,7 +122,7 @@ type Recorder struct {
 
 func NewRecorder() *Recorder {
 
-	metrics.Registry.MustRegister(decisions, evaluation, injected, policies, compliance)
+	metrics.Registry.MustRegister(decisions, evaluation, injected, policies, compliance, pruned, prune)
 
 	return &Recorder{enabled: true}
 }
@@ -157,6 +168,17 @@ func (r *Recorder) Policies(kind Kind, count int) {
 	}
 
 	policies.WithLabelValues(string(kind)).Set(float64(count))
+}
+
+// Prune records what one orphan prune pass over one policy did
+func (r *Recorder) Prune(policy string, deleted int, duration time.Duration) {
+
+	if r == nil || !r.enabled {
+		return
+	}
+
+	pruned.WithLabelValues(policy).Add(float64(deleted))
+	prune.WithLabelValues(policy).Observe(duration.Seconds())
 }
 
 // Compliance replaces the numbers of the last compliance scan, so a policy that goes away does

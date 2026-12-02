@@ -30,15 +30,15 @@ import (
 	policyStore "github.com/admitikcore/admitik/internal/policystore"
 )
 
-// spyDeleter records the calls it receives
-type spyDeleter struct {
+// spyReaper records the calls it receives
+type spyReaper struct {
 	calls int
 	kind  string
 	name  string
 	err   error
 }
 
-func (s *spyDeleter) Delete(_ context.Context, policyKind, policyName string) (int, error) {
+func (s *spyReaper) DeleteByPolicy(_ context.Context, policyKind, policyName string) (int, error) {
 	s.calls++
 	s.kind = policyKind
 	s.name = policyName
@@ -50,13 +50,13 @@ func (s *spyDeleter) Delete(_ context.Context, policyKind, policyName string) (i
 	return 1, nil
 }
 
-func newTestReconciler(t *testing.T, deleter Deleter) *ClusterGenerationPolicyReconciler {
+func newTestReconciler(t *testing.T, reaper Reaper) *ClusterGenerationPolicyReconciler {
 	t.Helper()
 
 	return &ClusterGenerationPolicyReconciler{
 		Dependencies: ClusterGenerationPolicyControllerDependencies{
 			ClusterGenerationPolicyRegistry: policyStore.NewPolicyStore[*v1alpha1.ClusterGenerationPolicy](),
-			Cascade:                         deleter,
+			Reaper:                          reaper,
 		},
 	}
 }
@@ -73,9 +73,9 @@ func policyWithDeletionPolicy(deletionPolicy string) *v1alpha1.ClusterGeneration
 	}
 }
 
-func TestDeletionWithCascadeRemovesTheGeneratedObjects(t *testing.T) {
-	deleter := &spyDeleter{}
-	reconciler := newTestReconciler(t, deleter)
+func TestDeletionWithReaperRemovesTheGeneratedObjects(t *testing.T) {
+	reaper := &spyReaper{}
+	reconciler := newTestReconciler(t, reaper)
 
 	policy := policyWithDeletionPolicy(v1alpha1.DeletionPolicyDelete)
 
@@ -83,11 +83,11 @@ func TestDeletionWithCascadeRemovesTheGeneratedObjects(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if deleter.calls != 1 {
-		t.Fatalf("got %d calls, expected one", deleter.calls)
+	if reaper.calls != 1 {
+		t.Fatalf("got %d calls, expected one", reaper.calls)
 	}
-	if deleter.kind != "ClusterGenerationPolicy" || deleter.name != "my-policy" {
-		t.Errorf("got %s/%s, expected ClusterGenerationPolicy/my-policy", deleter.kind, deleter.name)
+	if reaper.kind != "ClusterGenerationPolicy" || reaper.name != "my-policy" {
+		t.Errorf("got %s/%s, expected ClusterGenerationPolicy/my-policy", reaper.kind, reaper.name)
 	}
 }
 
@@ -102,8 +102,8 @@ func TestDeletionWithKeepLeavesTheGeneratedObjects(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			deleter := &spyDeleter{}
-			reconciler := newTestReconciler(t, deleter)
+			reaper := &spyReaper{}
+			reconciler := newTestReconciler(t, reaper)
 
 			policy := policyWithDeletionPolicy(test.deletionPolicy)
 
@@ -111,16 +111,16 @@ func TestDeletionWithKeepLeavesTheGeneratedObjects(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			if deleter.calls != 0 {
-				t.Errorf("got %d calls, expected none", deleter.calls)
+			if reaper.calls != 0 {
+				t.Errorf("got %d calls, expected none", reaper.calls)
 			}
 		})
 	}
 }
 
 func TestUpdateDoesNotRemoveTheGeneratedObjects(t *testing.T) {
-	deleter := &spyDeleter{}
-	reconciler := newTestReconciler(t, deleter)
+	reaper := &spyReaper{}
+	reconciler := newTestReconciler(t, reaper)
 
 	policy := policyWithDeletionPolicy(v1alpha1.DeletionPolicyDelete)
 
@@ -128,12 +128,12 @@ func TestUpdateDoesNotRemoveTheGeneratedObjects(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if deleter.calls != 0 {
-		t.Errorf("got %d calls, expected none: the policy was not deleted", deleter.calls)
+	if reaper.calls != 0 {
+		t.Errorf("got %d calls, expected none: the policy was not deleted", reaper.calls)
 	}
 }
 
-func TestDeletionWithoutCascadeConfigured(t *testing.T) {
+func TestDeletionWithoutReaperConfigured(t *testing.T) {
 	reconciler := newTestReconciler(t, nil)
 
 	policy := policyWithDeletionPolicy(v1alpha1.DeletionPolicyDelete)
@@ -143,9 +143,9 @@ func TestDeletionWithoutCascadeConfigured(t *testing.T) {
 	}
 }
 
-func TestDeletionFailsWhenTheCascadeFails(t *testing.T) {
-	deleter := &spyDeleter{err: errors.New("boom")}
-	reconciler := newTestReconciler(t, deleter)
+func TestDeletionFailsWhenTheReaperFails(t *testing.T) {
+	reaper := &spyReaper{err: errors.New("boom")}
+	reconciler := newTestReconciler(t, reaper)
 
 	policy := policyWithDeletionPolicy(v1alpha1.DeletionPolicyDelete)
 
