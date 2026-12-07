@@ -311,7 +311,7 @@ func TestScopesKeepWhatCouldBeResolved(t *testing.T) {
 }
 
 func TestAccepts(t *testing.T) {
-	fallback := []string{"CREATE", "UPDATE"}
+	fallback := []admissionregv1.OperationType{admissionregv1.Create, admissionregv1.Update}
 
 	resources := []v1alpha1.ResourceTriggerT{
 		{
@@ -383,7 +383,12 @@ func TestAcceptsWithTheCatchAllOperation(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if !compiled.Accepts(informer.Scope{GVR: pods}, "DELETE", podIn("team-a"), nil) {
+	// The catch-all covers every operation the integration supports
+	supported := []admissionregv1.OperationType{
+		admissionregv1.Create, admissionregv1.Update, admissionregv1.Delete,
+	}
+
+	if !compiled.Accepts(informer.Scope{GVR: pods}, "DELETE", podIn("team-a"), supported) {
 		t.Error("the catch-all operation does not wake the policy up")
 	}
 }

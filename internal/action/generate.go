@@ -28,6 +28,9 @@ import (
 
 	//
 	"github.com/admitikcore/admitik/api/v1alpha1"
+	admissionregv1 "k8s.io/api/admissionregistration/v1"
+
+	//
 	"github.com/admitikcore/admitik/internal/common"
 	"github.com/admitikcore/admitik/internal/generation"
 	"github.com/admitikcore/admitik/internal/informer"
@@ -38,9 +41,9 @@ import (
 )
 
 // operationsWithoutDeclaration are the ones that wake a policy up when its trigger declares none
-var operationsWithoutDeclaration = []string{
-	common.NormalizedOperationCreate,
-	common.NormalizedOperationUpdate,
+var operationsWithoutDeclaration = []admissionregv1.OperationType{
+	admissionregv1.Create,
+	admissionregv1.Update,
 }
 
 const (

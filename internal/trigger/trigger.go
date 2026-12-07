@@ -42,8 +42,8 @@ type Filter struct {
 	// Resource is the resource type the trigger declares
 	Resource schema.GroupVersionResource
 
-	// Operations are the ones that wake the policy up, as plain strings
-	Operations []string
+	// Operations are the ones that wake the policy up, as declared
+	Operations []admissionV1.OperationType
 
 	namespace   *stringMatch
 	name        *stringMatch
@@ -123,7 +123,7 @@ func compileFilter(resource v1alpha1.ResourceTriggerT) (Filter, error) {
 	}
 
 	filter.Resource = GVR(resource)
-	filter.Operations = operationNames(resource.Operations)
+	filter.Operations = resource.Operations
 
 	return filter, nil
 }
@@ -244,7 +244,7 @@ func (c Compiled) Covers(resource schema.GroupVersionResource, object map[string
 // operation and the object has to pass its filters. A trigger that does not declare operations
 // uses the fallback ones
 func (c Compiled) Accepts(
-	scope informer.Scope, operation string, object map[string]any, fallback []string,
+	scope informer.Scope, operation string, object map[string]any, fallback []admissionV1.OperationType,
 ) bool {
 
 	for _, filter := range c {
@@ -253,12 +253,12 @@ func (c Compiled) Accepts(
 			continue
 		}
 
-		operations := filter.Operations
-		if len(operations) == 0 {
-			operations = fallback
+		declared := filter.Operations
+		if len(declared) == 0 {
+			declared = fallback
 		}
 
-		if !slices.Contains(operations, operation) && !slices.Contains(operations, "*") {
+		if !slices.Contains(Operations(declared, fallback), operation) {
 			continue
 		}
 
@@ -384,6 +384,27 @@ func Scopes(mapper meta.RESTMapper, resources []v1alpha1.ResourceTriggerT) ([]in
 	}
 
 	return scopes, errors.Join(resolveErrors...)
+}
+
+// Operations returns the names of the operations a trigger declares that the integration supports.
+// The catch-all becomes the supported ones
+func Operations(declared, supported []admissionV1.OperationType) []string {
+
+	names := operationNames(declared)
+	if slices.Contains(declared, admissionV1.OperationAll) {
+		names = operationNames(supported)
+	}
+
+	supportedNames := operationNames(supported)
+
+	kept := make([]string, 0, len(names))
+	for _, name := range names {
+		if slices.Contains(supportedNames, name) {
+			kept = append(kept, name)
+		}
+	}
+
+	return kept
 }
 
 // operationNames returns the operations as plain strings

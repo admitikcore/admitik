@@ -25,6 +25,7 @@ import (
 
 	//
 	"github.com/admitikcore/admitik/api/v1alpha1"
+	"github.com/admitikcore/admitik/internal/trigger"
 )
 
 // AdmissionOperations are the operations an admission policy can intercept
@@ -43,22 +44,13 @@ func WatchedTypes(resources []v1alpha1.ResourceTriggerT) []string {
 
 	for _, resource := range resources {
 
-		operations := resource.Operations
-		if slices.Contains(operations, admissionregv1.OperationAll) {
-			operations = AdmissionOperations
-		}
-
-		for _, operation := range operations {
-
-			if !slices.Contains(AdmissionOperations, operation) {
-				continue
-			}
+		for _, operation := range trigger.Operations(resource.Operations, AdmissionOperations) {
 
 			watchedType := strings.Join([]string{
 				resource.Group,
 				resource.Version,
 				resource.Resource,
-				string(operation),
+				operation,
 			}, "/")
 
 			if !slices.Contains(watched, watchedType) {
