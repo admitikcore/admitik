@@ -83,13 +83,13 @@ configmap() {
 
 section "Cleaning a previous run"
 for policy in v1-exact-ns v2-regex-ns v3-labels v4-same-gvr-twice v5-repeated-entry \
-	v6-cluster-scoped v7-wide; do
+	v6-cluster-scoped v7-wide v8-sources-cel v9-placeholder; do
 	${KUBECTL} delete clustervalidationpolicy "${policy}" --ignore-not-found >/dev/null 2>&1
 done
 ${KUBECTL} delete clustermutationpolicy m1-mutates-a --ignore-not-found >/dev/null 2>&1
 ${KUBECTL} delete clustergenerationpolicy g1-baseline --ignore-not-found >/dev/null 2>&1
 ${KUBECTL} delete clustergenerationpolicy g2-watched --ignore-not-found >/dev/null 2>&1
-for namespace in poc-a poc-b poc-c team-core other; do
+for namespace in poc-a poc-b poc-c team-core other cel-a cel-b; do
 	${KUBECTL} delete namespace "${namespace}" --ignore-not-found --wait=true >/dev/null 2>&1
 done
 
@@ -106,7 +106,7 @@ RUN_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 LOGS="${KUBECTL} -n admitik logs deploy/admitik-controller-manager --since-time=${RUN_STARTED_AT}"
 
 section "Creating the namespaces"
-for namespace in poc-a poc-b poc-c team-core other; do
+for namespace in poc-a poc-b poc-c team-core other cel-a cel-b; do
 	${KUBECTL} create namespace "${namespace}" >/dev/null
 done
 ${KUBECTL} label namespace poc-a team=core >/dev/null
@@ -569,6 +569,88 @@ else
 	fail "the narrowed watch (${narrow:-none}) is not smaller than the whole type (${wide:-none})"
 fi
 
+section "Sources keep their inline expressions"
+${KUBECTL} apply -f - >/dev/null <<-'YAML'
+	apiVersion: admitik.dev/v1alpha1
+	kind: ClusterValidationPolicy
+	metadata:
+	  name: v8-sources-cel
+	spec:
+	  failureAction: enforce
+	  triggers:
+	    resources:
+	      - group: ""
+	        version: v1
+	        resource: pods
+	        operations: [CREATE]
+	        filters:
+	          namespace:
+	            matchList: [cel-a, cel-b]
+	  sources:
+	    - group: ""
+	      version: v1
+	      resource: configmaps
+	      filters:
+	        namespace:
+	          matchList: ["{{cel: object.metadata.namespace }}"]
+	        metadata:
+	          matchLabels:
+	            block: none
+	  conditions:
+	    - name: the-source-of-my-namespace-exists
+	      engine: cel
+	      key: sources[0].size() > 0
+	      value: "true"
+	  message:
+	    engine: plain
+	    template: blocked by v8
+	YAML
+
+${KUBECTL} -n cel-a apply -f - >/dev/null <<-YAML
+	apiVersion: v1
+	kind: ConfigMap
+	metadata:
+	  name: settings
+	  labels: {block: none}
+	data: {key: value}
+	YAML
+
+sleep 5
+
+create "the source is the one of the namespace that woke the policy" cel-a allow \
+	"$(pod v8 "block: none")"
+create "a namespace without that source rejects the object" cel-b deny "$(pod v8 "block: none")"
+
+section "A trigger filter cannot carry an inline expression"
+${KUBECTL} apply -f - >/dev/null <<-'YAML'
+	apiVersion: admitik.dev/v1alpha1
+	kind: ClusterValidationPolicy
+	metadata:
+	  name: v9-placeholder
+	spec:
+	  failureAction: enforce
+	  triggers:
+	    resources:
+	      - group: ""
+	        version: v1
+	        resource: pods
+	        operations: [CREATE]
+	        filters:
+	          namespace:
+	            matchList: ["{{cel: object.metadata.namespace }}"]
+	  message:
+	    engine: plain
+	    template: blocked by v9
+	YAML
+sleep 5
+create "the policy is skipped, not matched as a literal" cel-a allow "$(pod v9 "block: none")"
+
+if ${LOGS} | grep -q "a trigger filter cannot use"; then
+	pass "the log says why the trigger was skipped"
+else
+	fail "the log does not explain the placeholder in the trigger"
+fi
+
 section "What the API server rejects"
 # reject <description> [manifest]. Without a manifest it reads stdin
 reject() {
@@ -660,7 +742,8 @@ reject "a generation policy that wakes up on DELETE" <<-YAML
 	YAML
 
 section "Errors in the log"
-errors=$(${LOGS} | grep -c '"level":"error"' || true)
+# The placeholder policy is expected to log one error, that is what the check above looks for
+errors=$(${LOGS} | grep '"level":"error"' | grep -vc "a trigger filter cannot use")
 if [ "${errors}" -eq 0 ]; then
 	pass "the controller logged no errors"
 else

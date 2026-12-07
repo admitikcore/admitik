@@ -17,6 +17,7 @@ limitations under the License.
 package trigger_test
 
 import (
+	"errors"
 	"testing"
 
 	//
@@ -550,5 +551,28 @@ func TestCacheDoesNotKeepABrokenFilter(t *testing.T) {
 
 	if _, found := cache.Compile("policy", "2", []v1alpha1.ResourceTriggerT{}); found != nil {
 		t.Error("the broken filter was cached")
+	}
+}
+
+func TestCompileRejectsAPlaceholderInATriggerFilter(t *testing.T) {
+	// The placeholder would be compared as a literal and never match, so it is an error
+	resources := []v1alpha1.ResourceTriggerT{{
+		GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "pods"},
+		Filters: &v1alpha1.FiltersT{
+			Namespace: matchList("{{cel: object.metadata.namespace }}"),
+		},
+	}}
+
+	if _, err := trigger.Compile(resources); !errors.Is(err, trigger.ErrPlaceholder) {
+		t.Errorf("got %v, expected the placeholder error", err)
+	}
+}
+
+func TestCompileFilterKeepsAPlaceholderForSources(t *testing.T) {
+	// A source filter is resolved against the object before it is compiled
+	filters := &v1alpha1.FiltersT{Namespace: matchList("{{cel: object.metadata.namespace }}")}
+
+	if _, err := trigger.CompileFilter(filters); err != nil {
+		t.Errorf("a source filter can carry a placeholder: %v", err)
 	}
 }

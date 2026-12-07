@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 
 	//
@@ -105,8 +106,16 @@ func CompileFilter(filters *v1alpha1.FiltersT) (Filter, error) {
 	return compiled, nil
 }
 
+// ErrPlaceholder is returned when a trigger filter carries an inline expression. A trigger decides
+// whether the policy runs, so there is nothing to resolve the expression with
+var ErrPlaceholder = errors.New("a trigger filter cannot use '{{cel:' placeholders: use 'conditions' instead")
+
 // compileFilter builds the filter of one resource trigger
 func compileFilter(resource v1alpha1.ResourceTriggerT) (Filter, error) {
+
+	if hasPlaceholder(resource.Filters) {
+		return Filter{Resource: GVR(resource)}, ErrPlaceholder
+	}
 
 	filter, err := CompileFilter(resource.Filters)
 	if err != nil {
@@ -386,6 +395,43 @@ func operationNames(operations []admissionV1.OperationType) []string {
 	}
 
 	return names
+}
+
+// hasPlaceholder reports whether any value of the filters carries an inline expression
+func hasPlaceholder(filters *v1alpha1.FiltersT) bool {
+
+	if filters == nil {
+		return false
+	}
+
+	values := []string{}
+	for _, match := range []*v1alpha1.StringMatchT{filters.Namespace, filters.Name} {
+		if match == nil {
+			continue
+		}
+
+		values = append(values, match.MatchList...)
+		if match.MatchRegex != nil {
+			values = append(values, match.MatchRegex.Expression)
+		}
+	}
+
+	if filters.Metadata != nil {
+		for key, value := range filters.Metadata.MatchLabels {
+			values = append(values, key, value)
+		}
+		for key, value := range filters.Metadata.MatchAnnotations {
+			values = append(values, key, value)
+		}
+	}
+
+	for _, value := range values {
+		if strings.Contains(value, "{{") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // filtersOf returns the filters of a trigger, empty when it declares none
