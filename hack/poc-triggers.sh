@@ -83,7 +83,7 @@ configmap() {
 
 section "Cleaning a previous run"
 for policy in v1-exact-ns v2-regex-ns v3-labels v4-same-gvr-twice v5-repeated-entry \
-	v6-cluster-scoped v7-wide v8-sources-cel v9-placeholder; do
+	v6-cluster-scoped v7-wide v8-sources-cel v9-placeholder v10-delete; do
 	${KUBECTL} delete clustervalidationpolicy "${policy}" --ignore-not-found >/dev/null 2>&1
 done
 ${KUBECTL} delete clustermutationpolicy m1-mutates-a --ignore-not-found >/dev/null 2>&1
@@ -367,6 +367,27 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	            copied: "yes"
 	---
 	apiVersion: admitik.dev/v1alpha1
+	kind: ClusterValidationPolicy
+	metadata:
+	  name: v10-delete
+	spec:
+	  failureAction: enforce
+	  triggers:
+	    resources:
+	      - group: ""
+	        version: v1
+	        resource: configmaps
+	        operations: [DELETE]
+	  conditions:
+	    - name: any-name-passes
+	      engine: cel
+	      key: 'object.metadata.name != ""'
+	      value: "true"
+	  message:
+	    engine: plain
+	    template: blocked by v10
+	---
+	apiVersion: admitik.dev/v1alpha1
 	kind: ClusterMutationPolicy
 	metadata:
 	  name: m1-mutates-a
@@ -459,6 +480,23 @@ create "a namespace out of both entries is left alone" poc-c allow "$(configmap 
 
 section "The same entry repeated three times"
 create "the repeated entry still matches" poc-c deny "$(pod v5 "block: repeated")"
+
+section "A deletion carries the object as its previous state"
+${KUBECTL} -n poc-a apply -f - >/dev/null <<-YAML
+	apiVersion: v1
+	kind: ConfigMap
+	metadata:
+	  name: doomed
+	  labels: {block: none}
+	data: {key: value}
+	YAML
+
+output=$(${KUBECTL} -n poc-a delete configmap doomed 2>&1)
+if [ $? -eq 0 ] && ! ${KUBECTL} -n poc-a get configmap doomed >/dev/null 2>&1; then
+	pass "the conditions read the object of a deletion"
+else
+	fail "the deletion was rejected: ${output}"
+fi
 
 section "A cluster scoped type with a namespace filter"
 create "a cluster scoped object never matches a namespace filter" default allow <<-YAML

@@ -40,18 +40,27 @@ func (s *HttpServer) populatePolicyDataFromAdmission(adReview *admissionv1.Admis
 	// Store desired operation
 	injectedData.Operation = common.GetNormalizedOperation(adReview.Request.Operation)
 
-	// Store the previous object on updates
-	if injectedData.Operation == common.NormalizedOperationUpdate {
-		err = json.Unmarshal(adReview.Request.OldObject.Raw, &injectedData.OldObject)
-		if err != nil {
-			return fmt.Errorf("failed decoding JSON field 'request.oldObject': %s", err.Error())
+	// A deletion does not carry the object: the request only brings the state it had
+	if len(adReview.Request.Object.Raw) > 0 {
+		if err = json.Unmarshal(adReview.Request.Object.Raw, &injectedData.Object); err != nil {
+			return fmt.Errorf("failed decoding JSON field 'request.object': %s", err.Error())
 		}
 	}
 
-	// Store the object that is being touched
-	err = json.Unmarshal(adReview.Request.Object.Raw, &injectedData.Object)
-	if err != nil {
-		return fmt.Errorf("failed decoding JSON field 'request.object': %s", err.Error())
+	// Store the previous object on updates and on deletions
+	if injectedData.Operation == common.NormalizedOperationUpdate ||
+		injectedData.Operation == common.NormalizedOperationDelete {
+
+		if len(adReview.Request.OldObject.Raw) > 0 {
+			if err = json.Unmarshal(adReview.Request.OldObject.Raw, &injectedData.OldObject); err != nil {
+				return fmt.Errorf("failed decoding JSON field 'request.oldObject': %s", err.Error())
+			}
+		}
+	}
+
+	// The policy sees the object being deleted, which is the one the request carries as previous
+	if len(injectedData.Object) == 0 && len(injectedData.OldObject) > 0 {
+		injectedData.Object = injectedData.OldObject
 	}
 
 	return nil

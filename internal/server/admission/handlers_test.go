@@ -89,6 +89,34 @@ func testServer(t *testing.T, mutation []*v1alpha1.ClusterMutationPolicy, valida
 	}
 }
 
+// deleteRequest is the review of a deletion: the request carries no object, only the state it had
+func deleteRequest(t *testing.T, object map[string]any) *http.Request {
+	t.Helper()
+
+	objectBytes, err := json.Marshal(object)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	review := admissionv1.AdmissionReview{
+		Request: &admissionv1.AdmissionRequest{
+			UID:       "test",
+			Operation: admissionv1.Delete,
+			OldObject: runtime.RawExtension{Raw: objectBytes},
+			Resource:  metav1.GroupVersionResource{Version: "v1", Resource: "configmaps"},
+			Name:      "demo",
+			Namespace: "default",
+		},
+	}
+
+	body, err := json.Marshal(review)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	return httptest.NewRequest(http.MethodPost, "/admission/validation", bytes.NewReader(body))
+}
+
 func reviewRequest(t *testing.T, object map[string]any) *http.Request {
 	t.Helper()
 
@@ -321,5 +349,30 @@ func TestValidationAllowsWhenTheConditionsPass(t *testing.T) {
 	}
 	if len(response.Warnings) != 0 {
 		t.Errorf("got warnings %v, expected none", response.Warnings)
+	}
+}
+
+func TestValidationOfADeletionSeesTheObjectBeingRemoved(t *testing.T) {
+	policy := validationPolicy("enforced", v1alpha1.ValidationFailureActionEnforce, "no")
+	policy.Spec.Triggers.Resources[0].Operations = []admissionregv1.OperationType{admissionregv1.Delete}
+
+	// The conditions read the object, which a deletion only carries as the previous state
+	policy.Spec.Conditions = []v1alpha1.ConditionT{{
+		Name:   "named-demo",
+		Engine: "cel",
+		Key:    `object.metadata.name == "demo"`,
+		Value:  "true",
+	}}
+
+	server := testServer(t, nil, []*v1alpha1.ClusterValidationPolicy{policy})
+	store := server.dependencies.ClusterValidationPolicyRegistry.Store
+	store.AddOrUpdateResource("/v1/configmaps/DELETE", policy)
+
+	recorder := httptest.NewRecorder()
+	server.handleValidationRequest(recorder, deleteRequest(t, testObject()))
+
+	response := decodeResponse(t, recorder)
+	if !response.Allowed {
+		t.Fatalf("the object should be allowed to be deleted: %v", response.Result)
 	}
 }
