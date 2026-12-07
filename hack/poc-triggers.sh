@@ -569,6 +569,96 @@ else
 	fail "the narrowed watch (${narrow:-none}) is not smaller than the whole type (${wide:-none})"
 fi
 
+section "What the API server rejects"
+# reject <description> [manifest]. Without a manifest it reads stdin
+reject() {
+	local description=$1 manifest=${2:-}
+
+	if [ -z "${manifest}" ]; then
+		manifest=$(cat)
+	fi
+
+	if printf '%s' "${manifest}" | ${KUBECTL} apply --dry-run=server -f - >/dev/null 2>&1; then
+		fail "${description}: the object was accepted"
+	else
+		pass "${description}"
+	fi
+}
+
+reject "a validation policy without operations" <<-YAML
+	apiVersion: admitik.dev/v1alpha1
+	kind: ClusterValidationPolicy
+	metadata:
+	  name: no-operations
+	spec:
+	  triggers:
+	    resources:
+	      - group: ""
+	        version: v1
+	        resource: pods
+	  message:
+	    engine: plain
+	    template: no
+	YAML
+
+reject "a validation policy with a schedule" <<-YAML
+	apiVersion: admitik.dev/v1alpha1
+	kind: ClusterValidationPolicy
+	metadata:
+	  name: scheduled
+	spec:
+	  triggers:
+	    resources:
+	      - group: ""
+	        version: v1
+	        resource: pods
+	        operations: [CREATE]
+	    schedules: ["0 3 * * *"]
+	  message:
+	    engine: plain
+	    template: no
+	YAML
+
+reject "a policy without triggers" <<-YAML
+	apiVersion: admitik.dev/v1alpha1
+	kind: ClusterGenerationPolicy
+	metadata:
+	  name: no-triggers
+	spec:
+	  triggers:
+	    resources: []
+	  objects:
+	    - definition:
+	        engine: plain
+	        template: |
+	          apiVersion: v1
+	          kind: ConfigMap
+	          metadata:
+	            name: one
+	YAML
+
+reject "a generation policy that wakes up on DELETE" <<-YAML
+	apiVersion: admitik.dev/v1alpha1
+	kind: ClusterGenerationPolicy
+	metadata:
+	  name: wakes-on-delete
+	spec:
+	  triggers:
+	    resources:
+	      - group: ""
+	        version: v1
+	        resource: pods
+	        operations: [DELETE]
+	  objects:
+	    - definition:
+	        engine: plain
+	        template: |
+	          apiVersion: v1
+	          kind: ConfigMap
+	          metadata:
+	            name: one
+	YAML
+
 section "Errors in the log"
 errors=$(${LOGS} | grep -c '"level":"error"' || true)
 if [ "${errors}" -eq 0 ]; then
