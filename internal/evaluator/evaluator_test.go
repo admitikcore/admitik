@@ -214,8 +214,8 @@ func TestPrepareWithABrokenSourceKeepsEvaluating(t *testing.T) {
 		name: "policy",
 		sources: []v1alpha1.SourceGroupT{{
 			GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "configmaps"},
-			Filters: &v1alpha1.SourceGroupFiltersT{
-				Namespace: &v1alpha1.SourceGroupFiltersNamespaceT{
+			Filters: &v1alpha1.FiltersT{
+				Namespace: &v1alpha1.StringMatchT{
 					MatchList: []string{"{{cel: object.this.does.not.exist}}"},
 				},
 			},

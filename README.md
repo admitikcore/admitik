@@ -55,7 +55,7 @@ Create complementary resources in response to cluster activity.
 > [!IMPORTANT]
 > We are working on this feature! 🛠️
 
-#### 🧹 **Cleanup**
+#### 🧹 **Deletion**
 
 > [!IMPORTANT]
 > We are working on this feature! 🛠️
@@ -102,7 +102,7 @@ These variables let you write dynamic, context-aware policies using real cluster
 | `ClusterMutationPolicy`   | Modifies intercepted resources                       |
 | `ClusterGenerationPolicy` | Generates new resources (or clones existing) on events |
 
-`ClusterCleanupPolicy` is not here yet. Until it lands, deleting a generation policy is how you
+`ClusterDeletionPolicy` is not here yet. Until it lands, deleting a generation policy is how you
 remove what it wrote, with `deletionPolicy: Delete`.
 
 ## 📚 Documentation

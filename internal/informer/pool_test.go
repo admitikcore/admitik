@@ -241,15 +241,42 @@ func TestSnapshotOfAnUnknownScope(t *testing.T) {
 	}
 }
 
-func TestScopeString(t *testing.T) {
-	scope := Scope{
-		GVR:       schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
-		Namespace: "default",
-		Name:      "demo",
+func TestScopeStringAndParse(t *testing.T) {
+	scopes := map[string]Scope{
+		"without narrowing": {
+			GVR: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
+		},
+		"one namespace": {
+			GVR:       schema.GroupVersionResource{Version: "v1", Resource: "pods"},
+			Namespace: "team-a",
+		},
+		"one name": {
+			GVR:  schema.GroupVersionResource{Version: "v1", Resource: "configmaps"},
+			Name: "settings",
+		},
+		"one label selector, with a slash in the key": {
+			GVR:           schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
+			Namespace:     "team-a",
+			LabelSelector: "app.kubernetes.io/name=web,team=core",
+		},
 	}
 
-	if got, expected := scope.String(), "apps/v1/deployments/default/demo"; got != expected {
-		t.Errorf("got %q, expected %q", got, expected)
+	for name, scope := range scopes {
+		t.Run(name, func(t *testing.T) {
+			parsed, err := ParseScope(scope.String())
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if parsed != scope {
+				t.Errorf("got %+v, expected %+v", parsed, scope)
+			}
+		})
+	}
+}
+
+func TestParseScopeRejectsSomethingElse(t *testing.T) {
+	if _, err := ParseScope("v1/pods"); err == nil {
+		t.Error("expected an error for a scope with fewer fields")
 	}
 }
 

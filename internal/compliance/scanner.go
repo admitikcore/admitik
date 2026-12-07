@@ -35,6 +35,7 @@ import (
 	"github.com/admitikcore/admitik/internal/evaluator"
 	"github.com/admitikcore/admitik/internal/telemetry"
 	"github.com/admitikcore/admitik/internal/template"
+	"github.com/admitikcore/admitik/internal/trigger"
 )
 
 const (
@@ -175,6 +176,11 @@ func (s *Scanner) scanResource(
 		Resource: common.ResourceLabel(resource.Group, resource.Version, resource.Resource),
 	}
 
+	filters, err := trigger.Compile(policy.Spec.Triggers.Resources)
+	if err != nil {
+		return result, fmt.Errorf("error compiling the triggers of the policy: %w", err)
+	}
+
 	options := metav1.ListOptions{Limit: s.options.PageSize}
 
 	for {
@@ -184,6 +190,12 @@ func (s *Scanner) scanResource(
 		}
 
 		for index := range list.Items {
+
+			// A compliance scan only looks at the objects the policy would see
+			if !filters.Covers(resource, list.Items[index].Object) {
+				continue
+			}
+
 			s.evaluateObject(logger, policy, list.Items[index].Object, &result)
 		}
 
@@ -279,12 +291,8 @@ func objectName(object map[string]any) string {
 func interceptedResources(policy *v1alpha1.ClusterValidationPolicy) []schema.GroupVersionResource {
 
 	resources := []schema.GroupVersionResource{}
-	for _, intercepted := range policy.Spec.InterceptedResources {
-		resource := schema.GroupVersionResource{
-			Group:    intercepted.Group,
-			Version:  intercepted.Version,
-			Resource: intercepted.Resource,
-		}
+	for _, declared := range policy.Spec.Triggers.Resources {
+		resource := trigger.GVR(declared)
 
 		if !containsResource(resources, resource) {
 			resources = append(resources, resource)

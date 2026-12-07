@@ -119,8 +119,18 @@ func (s *HttpServer) handleMutationRequest(response http.ResponseWriter, request
 
 	cmPolicyList := s.dependencies.ClusterMutationPolicyRegistry.Store.GetResources(resourcePattern)
 	for _, cmPolicyObj := range cmPolicyList {
-		if !matchesScopes(cmPolicyObj.Spec.InterceptedResources, requestObj.Request.Resource,
-			requestObj.Request.Namespace, requestObj.Request.Name) {
+
+		filters, compileErr := s.dependencies.Triggers.Compile(
+			cmPolicyObj.Name, cmPolicyObj.ResourceVersion, cmPolicyObj.Spec.Triggers.Resources)
+
+		if compileErr != nil {
+			logger.Error(compileErr, "the filters of a trigger cannot be compiled",
+				"policy", cmPolicyObj.Name)
+			continue
+		}
+
+		if !filters.Covers(schemaGVR(requestObj.Request.Resource),
+			requestObject(commonTemplateInjectedObject)) {
 			continue
 		}
 

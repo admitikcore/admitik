@@ -81,10 +81,10 @@ func validationPolicy(name string, condition v1alpha1.ConditionT) *v1alpha1.Clus
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: v1alpha1.ClusterValidationPolicySpec{
 			FailureAction: v1alpha1.ValidationFailureActionEnforce,
-			InterceptedResources: []v1alpha1.AdmissionResourceGroupT{{
+			Triggers: v1alpha1.TriggerT{Resources: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "configmaps"},
 				Operations:           []admissionregv1.OperationType{admissionregv1.Create},
-			}},
+			}}},
 			Conditions: []v1alpha1.ConditionT{condition},
 			Message:    v1alpha1.MessageT{Engine: "plain", Template: "not allowed"},
 		},
@@ -290,8 +290,8 @@ func TestScanOfAPolicyThatInterceptsTheSameResourceTwice(t *testing.T) {
 		Key:    "no",
 		Value:  "yes",
 	})
-	policy.Spec.InterceptedResources = append(policy.Spec.InterceptedResources,
-		policy.Spec.InterceptedResources[0])
+	policy.Spec.Triggers.Resources = append(policy.Spec.Triggers.Resources,
+		policy.Spec.Triggers.Resources[0])
 
 	scanner := newTestScanner(t, ScannerOptions{}, []*v1alpha1.ClusterValidationPolicy{policy},
 		configMap("one", nil),

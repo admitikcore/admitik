@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,16 +32,40 @@ import (
 )
 
 // Scope is the portion of a resource type a consumer wants to watch.
-// An empty Namespace or Name means every namespace or name
+// An empty Namespace, Name or LabelSelector means every one of them
 type Scope struct {
-	GVR       schema.GroupVersionResource
-	Namespace string
-	Name      string
+	GVR           schema.GroupVersionResource
+	Namespace     string
+	Name          string
+	LabelSelector string
 }
 
-// String returns the scope as {group}/{version}/{resource}/{namespace}/{name}
+// String returns the scope as {group}/{version}/{resource}/{namespace}/{name}/{selector}.
+// The selector goes last, so a label key with a slash does not break ParseScope
 func (s Scope) String() string {
-	return fmt.Sprintf("%s/%s/%s/%s/%s", s.GVR.Group, s.GVR.Version, s.GVR.Resource, s.Namespace, s.Name)
+	return fmt.Sprintf("%s/%s/%s/%s/%s/%s",
+		s.GVR.Group, s.GVR.Version, s.GVR.Resource, s.Namespace, s.Name, s.LabelSelector)
+}
+
+// ParseScope reads a scope written by String
+func ParseScope(value string) (Scope, error) {
+
+	parts := strings.SplitN(value, "/", 6)
+	if len(parts) != 6 {
+		return Scope{}, fmt.Errorf(
+			"invalid scope '%s': expected {group}/{version}/{resource}/{namespace}/{name}/{selector}", value)
+	}
+
+	return Scope{
+		GVR: schema.GroupVersionResource{
+			Group:    parts[0],
+			Version:  parts[1],
+			Resource: parts[2],
+		},
+		Namespace:     parts[3],
+		Name:          parts[4],
+		LabelSelector: parts[5],
+	}, nil
 }
 
 func (s Scope) options(resync time.Duration) Options {
@@ -48,6 +73,7 @@ func (s Scope) options(resync time.Duration) Options {
 	options := Options{
 		GVR:                      s.GVR,
 		Namespace:                s.Namespace,
+		LabelSelector:            s.LabelSelector,
 		InformerDurationToResync: resync,
 	}
 

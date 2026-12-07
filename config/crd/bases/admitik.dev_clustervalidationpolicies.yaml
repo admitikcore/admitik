@@ -67,52 +67,6 @@ spec:
                 x-kubernetes-list-type: map
               failureAction:
                 type: string
-              interceptedResources:
-                description: InterceptedResources represents a list of resource-groups
-                  that will be sent to the admissions server to be evaluated
-                items:
-                  description: AdmissionResourceGroupT represents a resource-group
-                    that will be sent to the admissions server to be evaluated
-                  properties:
-                    group:
-                      type: string
-                    name:
-                      default: ""
-                      description: Name limits the policy to the objects with this
-                        name. Empty means every name
-                      type: string
-                    namespace:
-                      default: ""
-                      description: |-
-                        Namespace limits the policy to the objects in this namespace. Empty means every
-                        namespace, and it is the only valid value for cluster scoped resources
-                      type: string
-                    operations:
-                      description: Conditions represents a list of conditions that
-                        must be passed to meet the policy
-                      items:
-                        description: OperationType specifies an operation for a request.
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: set
-                    resource:
-                      type: string
-                    version:
-                      type: string
-                  required:
-                  - group
-                  - operations
-                  - resource
-                  - version
-                  type: object
-                type: array
-                x-kubernetes-list-map-keys:
-                - group
-                - version
-                - resource
-                - name
-                - namespace
-                x-kubernetes-list-type: map
               message:
                 properties:
                   engine:
@@ -126,53 +80,83 @@ spec:
                 description: Sources represents a list of extra resource-groups to
                   watch and inject in templates
                 items:
-                  description: SourceGroupT represents a TODO
+                  description: SourceGroupT represents a resource-group that will
+                    be watched to be injected in templates
                   properties:
                     filters:
+                      description: Filters select which objects of the type are injected.
+                        They accept inline CEL
                       properties:
                         metadata:
+                          description: Metadata selects by the labels and annotations
+                            of the object
                           properties:
                             matchAnnotations:
                               additionalProperties:
                                 type: string
+                              description: MatchAnnotations are the annotations the
+                                object has to carry
                               type: object
                             matchLabels:
                               additionalProperties:
                                 type: string
+                              description: MatchLabels are the labels the object has
+                                to carry
                               type: object
                           type: object
                         name:
+                          description: Name selects by the name of the object
                           properties:
                             matchList:
+                              description: MatchList matches the exact value. When
+                                it has entries, MatchRegex is ignored
                               items:
                                 type: string
+                              maxItems: 64
                               type: array
                             matchRegex:
+                              description: MatchRegex matches the value against a
+                                regular expression
                               properties:
                                 expression:
+                                  description: Expression is the regular expression
+                                    the value has to match
                                   type: string
                                 negative:
+                                  default: false
+                                  description: Negative inverts the result of the
+                                    match
                                   type: boolean
                               required:
                               - expression
-                              - negative
                               type: object
                           type: object
                         namespace:
+                          description: Namespace selects by the namespace the object
+                            lives in
                           properties:
                             matchList:
+                              description: MatchList matches the exact value. When
+                                it has entries, MatchRegex is ignored
                               items:
                                 type: string
+                              maxItems: 64
                               type: array
                             matchRegex:
+                              description: MatchRegex matches the value against a
+                                regular expression
                               properties:
                                 expression:
+                                  description: Expression is the regular expression
+                                    the value has to match
                                   type: string
                                 negative:
+                                  default: false
+                                  description: Negative inverts the result of the
+                                    match
                                   type: boolean
                               required:
                               - expression
-                              - negative
                               type: object
                           type: object
                       type: object
@@ -193,10 +177,139 @@ spec:
                 - version
                 - resource
                 x-kubernetes-list-type: map
+              triggers:
+                description: Triggers declares which requests wake the policy up
+                properties:
+                  resources:
+                    description: Resources are the resource types whose events wake
+                      the policy up
+                    items:
+                      description: ResourceTriggerT is a resource type whose events
+                        wake the policy up
+                      properties:
+                        filters:
+                          description: |-
+                            Filters select which objects of the type reach the policy. They are plain values:
+                            what needs the object or other resources belongs to 'conditions'
+                          properties:
+                            metadata:
+                              description: Metadata selects by the labels and annotations
+                                of the object
+                              properties:
+                                matchAnnotations:
+                                  additionalProperties:
+                                    type: string
+                                  description: MatchAnnotations are the annotations
+                                    the object has to carry
+                                  type: object
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: MatchLabels are the labels the object
+                                    has to carry
+                                  type: object
+                              type: object
+                            name:
+                              description: Name selects by the name of the object
+                              properties:
+                                matchList:
+                                  description: MatchList matches the exact value.
+                                    When it has entries, MatchRegex is ignored
+                                  items:
+                                    type: string
+                                  maxItems: 64
+                                  type: array
+                                matchRegex:
+                                  description: MatchRegex matches the value against
+                                    a regular expression
+                                  properties:
+                                    expression:
+                                      description: Expression is the regular expression
+                                        the value has to match
+                                      type: string
+                                    negative:
+                                      default: false
+                                      description: Negative inverts the result of
+                                        the match
+                                      type: boolean
+                                  required:
+                                  - expression
+                                  type: object
+                              type: object
+                            namespace:
+                              description: Namespace selects by the namespace the
+                                object lives in
+                              properties:
+                                matchList:
+                                  description: MatchList matches the exact value.
+                                    When it has entries, MatchRegex is ignored
+                                  items:
+                                    type: string
+                                  maxItems: 64
+                                  type: array
+                                matchRegex:
+                                  description: MatchRegex matches the value against
+                                    a regular expression
+                                  properties:
+                                    expression:
+                                      description: Expression is the regular expression
+                                        the value has to match
+                                      type: string
+                                    negative:
+                                      default: false
+                                      description: Negative inverts the result of
+                                        the match
+                                      type: boolean
+                                  required:
+                                  - expression
+                                  type: object
+                              type: object
+                          type: object
+                        group:
+                          type: string
+                        operations:
+                          description: Operations that wake the policy up. When it
+                            is empty, the policy decides
+                          items:
+                            description: OperationType specifies an operation for
+                              a request.
+                            type: string
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                        resource:
+                          type: string
+                        version:
+                          type: string
+                      required:
+                      - group
+                      - resource
+                      - version
+                      type: object
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  schedules:
+                    description: Schedules are cron expressions that wake the policy
+                      up with no object in the context
+                    items:
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
             required:
-            - interceptedResources
             - message
+            - triggers
             type: object
+            x-kubernetes-validations:
+            - message: set at least one resource trigger
+              rule: size(self.triggers.resources) > 0
+            - message: a validation policy cannot be scheduled
+              rule: '!has(self.triggers.schedules)'
+            - message: every resource trigger needs operations
+              rule: self.triggers.resources.all(r, has(r.operations) && size(r.operations)
+                > 0)
           status:
             description: ClusterValidationPolicyStatus defines the observed state
               of ClusterValidationPolicy

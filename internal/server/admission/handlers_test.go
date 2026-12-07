@@ -145,10 +145,10 @@ func mutationPolicy(name, patchType, engine, patchTemplate string) *v1alpha1.Clu
 	return &v1alpha1.ClusterMutationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: v1alpha1.ClusterMutationPolicySpec{
-			InterceptedResources: []v1alpha1.AdmissionResourceGroupT{{
+			Triggers: v1alpha1.TriggerT{Resources: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "configmaps"},
 				Operations:           []admissionregv1.OperationType{admissionregv1.Create},
-			}},
+			}}},
 			Patch: v1alpha1.PatchT{Type: patchType, Engine: engine, Template: patchTemplate},
 		},
 	}
@@ -231,10 +231,10 @@ func validationPolicy(name, failureAction, message string) *v1alpha1.ClusterVali
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: v1alpha1.ClusterValidationPolicySpec{
 			FailureAction: failureAction,
-			InterceptedResources: []v1alpha1.AdmissionResourceGroupT{{
+			Triggers: v1alpha1.TriggerT{Resources: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "configmaps"},
 				Operations:           []admissionregv1.OperationType{admissionregv1.Create},
-			}},
+			}}},
 			Conditions: []v1alpha1.ConditionT{{
 				Name:   "always-fails",
 				Engine: "plain",

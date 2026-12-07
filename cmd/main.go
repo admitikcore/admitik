@@ -64,6 +64,7 @@ import (
 	"github.com/admitikcore/admitik/internal/template/gotmpl"
 	"github.com/admitikcore/admitik/internal/template/plain"
 	"github.com/admitikcore/admitik/internal/template/starlark"
+	"github.com/admitikcore/admitik/internal/trigger"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -355,11 +356,15 @@ func main() {
 	// the worker that prunes the orphans both use it
 	generationRenderer := generation.NewRenderer(policyEvaluator, engines)
 
+	// Compiled filters of the policies, shared by everything that evaluates a trigger
+	triggerCache := &trigger.Cache{}
+
 	// Action that renders and writes the objects of the ClusterGenerationPolicy resources
 	generateAction := action.NewGenerate(action.GenerateDependencies{
 		Policies: clusterGenerationPolicyReg,
 		Renderer: generationRenderer,
 		Writer:   kubeapply.NewWriter(globals.Application.KubeRawClient, mgr.GetRESTMapper()),
+		Triggers: triggerCache,
 		Metrics:  telemetryRecorder,
 	})
 
@@ -374,6 +379,7 @@ func main() {
 		Options: clustergenerationpolicy.ClusterGenerationPolicyControllerOptions{},
 		Dependencies: clustergenerationpolicy.ClusterGenerationPolicyControllerDependencies{
 			ClusterGenerationPolicyRegistry: clusterGenerationPolicyReg,
+			Mapper:                          mgr.GetRESTMapper(),
 			Reaper: cascade.New(globals.Application.KubeRawClient,
 				globals.Application.KubeDiscoveryClient),
 		},
@@ -515,6 +521,7 @@ func main() {
 			Engines:                         engines,
 			Metrics:                         telemetryRecorder,
 			ComposeMutations:                composeMutations,
+			Triggers:                        triggerCache,
 		})
 	if err = mgr.Add(admissionServer); err != nil {
 		setupLog.Error(err, "failed adding admission server controller to manager")
@@ -650,6 +657,7 @@ func addGenerationPrune(
 			Desired: &generation.Desired{
 				Renderer: dependencies.Renderer,
 				Watches:  dependencies.Watches,
+				Mapper:   mgr.GetRESTMapper(),
 			},
 			Reaper: cascade.New(rawClient, discoveryClient),
 		},

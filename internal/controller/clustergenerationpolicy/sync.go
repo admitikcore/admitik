@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	//
 	"k8s.io/apimachinery/pkg/watch"
@@ -28,6 +27,7 @@ import (
 
 	//
 	"github.com/admitikcore/admitik/api/v1alpha1"
+	"github.com/admitikcore/admitik/internal/trigger"
 )
 
 const (
@@ -48,46 +48,31 @@ func (r *ClusterGenerationPolicyReconciler) ReconcileClusterGenerationPolicy(ctx
 		}
 	}
 
-	// Update the registry store
-	desiredWatchedGroups := []string{}
-	for _, watchedResourceGroup := range resourceManifest.Spec.WatchedResources {
-
-		// Create the key-pattern and store it for later cleaning
-		watchedType := strings.Join([]string{
-			watchedResourceGroup.Group,
-			watchedResourceGroup.Version,
-			watchedResourceGroup.Resource,
-			watchedResourceGroup.Namespace,
-			watchedResourceGroup.Name,
-		}, "/")
-
-		// Handle deletion requests
-		if eventType == watch.Deleted {
-			logger.Info(resourceDeletionMessage, "watcher", watchedType)
-			r.Dependencies.ClusterGenerationPolicyRegistry.Store.RemoveResource(watchedType, resourceManifest)
-			continue
-		}
-
-		// Handle creation/update requests
-		if eventType == watch.Modified {
-			logger.Info(resourceUpdatedMessage, "watcher", watchedType)
-
-			// Avoid adding those already added.
-			// This prevents user from defining the group more than once per manifest
-			if slices.Contains(desiredWatchedGroups, watchedType) {
-				continue
-			}
-			desiredWatchedGroups = append(desiredWatchedGroups, watchedType)
-			r.Dependencies.ClusterGenerationPolicyRegistry.Store.AddOrUpdateResource(watchedType, resourceManifest)
-		}
+	// Every trigger becomes one watch, as narrow as its filters allow
+	scopes, scopesErr := trigger.Scopes(r.Dependencies.Mapper, resourceManifest.Spec.Triggers.Resources)
+	if scopesErr != nil {
+		logger.Error(scopesErr, "some triggers could not be resolved: their watches are wider than needed")
 	}
 
-	// Clean non-desired watched types. This is needed for updates where the user
-	// changes watched resources
-	for _, registeredResourceType := range r.Dependencies.ClusterGenerationPolicyRegistry.Store.GetCollectionNames() {
-		if !slices.Contains(desiredWatchedGroups, registeredResourceType) {
-			r.Dependencies.ClusterGenerationPolicyRegistry.Store.RemoveResource(registeredResourceType, resourceManifest)
+	watched := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+
+		watched = append(watched, scope.String())
+
+		if eventType == watch.Deleted {
+			logger.Info(resourceDeletionMessage, "watcher", scope.String())
+			r.Dependencies.ClusterGenerationPolicyRegistry.Store.RemoveResource(scope.String(), resourceManifest)
 			continue
+		}
+
+		logger.Info(resourceUpdatedMessage, "watcher", scope.String())
+		r.Dependencies.ClusterGenerationPolicyRegistry.Store.AddOrUpdateResource(scope.String(), resourceManifest)
+	}
+
+	// Clean the watches the policy does not need anymore, when its triggers change
+	for _, registered := range r.Dependencies.ClusterGenerationPolicyRegistry.Store.GetCollectionNames() {
+		if !slices.Contains(watched, registered) {
+			r.Dependencies.ClusterGenerationPolicyRegistry.Store.RemoveResource(registered, resourceManifest)
 		}
 	}
 

@@ -111,8 +111,18 @@ func (s *HttpServer) handleValidationRequest(response http.ResponseWriter, reque
 	// At this point, some extra params will be added to the object that will be injected in template
 	caPolicyList := s.dependencies.ClusterValidationPolicyRegistry.Store.GetResources(resourcePattern)
 	for _, caPolicyObj := range caPolicyList {
-		if !matchesScopes(caPolicyObj.Spec.InterceptedResources, requestObj.Request.Resource,
-			requestObj.Request.Namespace, requestObj.Request.Name) {
+
+		filters, compileErr := s.dependencies.Triggers.Compile(
+			caPolicyObj.Name, caPolicyObj.ResourceVersion, caPolicyObj.Spec.Triggers.Resources)
+
+		if compileErr != nil {
+			logger.Error(compileErr, "the filters of a trigger cannot be compiled",
+				"policy", caPolicyObj.Name)
+			continue
+		}
+
+		if !filters.Covers(schemaGVR(requestObj.Request.Resource),
+			requestObject(commonTemplateInjectedObject)) {
 			continue
 		}
 

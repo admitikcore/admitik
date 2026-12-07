@@ -47,23 +47,13 @@ const (
 	MutatingWebhookConfigurationName = "admitik-cluster-mutation-policy"
 )
 
-var (
-	MutationOperations = []admissionregv1.OperationType{
-		admissionregv1.Create,
-		admissionregv1.Update,
-		admissionregv1.Delete,
-		admissionregv1.Connect}
-
-	//
-)
-
 // ReconcileClusterMutationPolicy keeps internal ClusterMutationPolicy resources' registry up-to-date
 func (r *ClusterMutationPolicyReconciler) ReconcileClusterMutationPolicy(
 	ctx context.Context, eventType watch.EventType, resourceManifest *v1alpha1.ClusterMutationPolicy) (err error) {
 
 	logger := log.FromContext(ctx)
 
-	watched := WatchedTypes(resourceManifest)
+	watched := controller.WatchedTypes(resourceManifest.Spec.Triggers.Resources)
 
 	// Update the registry store
 	if eventType == watch.Deleted {
@@ -101,43 +91,6 @@ func (r *ClusterMutationPolicyReconciler) ReconcileClusterMutationPolicy(
 	}
 
 	return r.SyncWebhookConfiguration(ctx)
-}
-
-// WatchedTypes returns the collection keys the policy applies to, expressed as
-// {group}/{version}/{resource}/{operation}
-func WatchedTypes(policy *v1alpha1.ClusterMutationPolicy) []string {
-
-	watched := []string{}
-
-	for _, intercResourceGroup := range policy.Spec.InterceptedResources {
-
-		operations := intercResourceGroup.Operations
-		if slices.Contains(operations, admissionregv1.OperationAll) {
-			operations = MutationOperations
-		}
-
-		for _, operation := range operations {
-
-			if !slices.Contains(MutationOperations, operation) {
-				continue
-			}
-
-			watchedType := strings.Join([]string{
-				intercResourceGroup.Group,
-				intercResourceGroup.Version,
-				intercResourceGroup.Resource,
-				string(operation),
-			}, "/")
-
-			if slices.Contains(watched, watchedType) {
-				continue
-			}
-
-			watched = append(watched, watchedType)
-		}
-	}
-
-	return watched
 }
 
 // ComparePolicies orders the policies by priority and, for the same priority, by name.
@@ -199,7 +152,7 @@ func (r *ClusterMutationPolicyReconciler) watchedTypes(ctx context.Context) ([]s
 
 	patterns := []string{}
 	for index := range policies.Items {
-		patterns = append(patterns, WatchedTypes(&policies.Items[index])...)
+		patterns = append(patterns, controller.WatchedTypes(policies.Items[index].Spec.Triggers.Resources)...)
 	}
 
 	return patterns, nil
