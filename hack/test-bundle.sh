@@ -55,14 +55,13 @@ kubectl apply -f - >/dev/null <<-YAML
 	spec:
 	  failureAction: Enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: configmaps
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [${POLICY_NAMESPACE}]
+	    - group: ""
+	      version: v1
+	      resource: configmaps
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [${POLICY_NAMESPACE}]
 	  conditions:
 	    - name: deny
 	      engine: plain
