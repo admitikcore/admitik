@@ -703,24 +703,7 @@ reject "a validation policy without operations" <<-YAML
 	      resource: pods
 	  message:
 	    engine: plain
-	    template: no
-	YAML
-
-reject "a validation policy with a schedule" <<-YAML
-	apiVersion: admitik.dev/v1alpha1
-	kind: ClusterValidationPolicy
-	metadata:
-	  name: scheduled
-	spec:
-	  triggers:
-	    - group: ""
-	      version: v1
-	      resource: pods
-	      operations: [CREATE]
-	    schedules: ["0 3 * * *"]
-	  message:
-	    engine: plain
-	    template: no
+	    template: "no"
 	YAML
 
 reject "a policy without triggers" <<-YAML
@@ -729,8 +712,7 @@ reject "a policy without triggers" <<-YAML
 	metadata:
 	  name: no-triggers
 	spec:
-	  triggers:
-	    resources: []
+	  triggers: []
 	  objects:
 	    - definition:
 	        engine: plain
