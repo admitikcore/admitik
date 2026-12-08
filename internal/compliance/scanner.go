@@ -176,7 +176,7 @@ func (s *Scanner) scanResource(
 		Resource: common.ResourceLabel(resource.Group, resource.Version, resource.Resource),
 	}
 
-	filters, err := trigger.Compile(policy.Spec.Triggers.Resources)
+	filters, err := trigger.Compile(policy.Spec.Triggers)
 	if err != nil {
 		return result, fmt.Errorf("error compiling the triggers of the policy: %w", err)
 	}
@@ -291,7 +291,7 @@ func objectName(object map[string]any) string {
 func interceptedResources(policy *v1alpha1.ClusterValidationPolicy) []schema.GroupVersionResource {
 
 	resources := []schema.GroupVersionResource{}
-	for _, declared := range policy.Spec.Triggers.Resources {
+	for _, declared := range policy.Spec.Triggers {
 		resource := trigger.GVR(declared)
 
 		if !containsResource(resources, resource) {

@@ -93,7 +93,7 @@ func (d *Desired) For(policy *v1alpha1.ClusterGenerationPolicy) (Set, error) {
 		}
 	}
 
-	for _, resource := range policy.Spec.Triggers.Resources {
+	for _, resource := range policy.Spec.Triggers {
 
 		scope, err := trigger.Scope(d.Mapper, resource)
 		if err != nil {
@@ -153,7 +153,7 @@ func BeingDeleted(object map[string]any) bool {
 // scopesOf returns the watches a policy needs filled: the ones of its triggers and its sources
 func (d *Desired) scopesOf(policy *v1alpha1.ClusterGenerationPolicy) ([]informer.Scope, error) {
 
-	scopes, scopesErr := trigger.Scopes(d.Mapper, policy.Spec.Triggers.Resources)
+	scopes, scopesErr := trigger.Scopes(d.Mapper, policy.Spec.Triggers)
 
 	for _, source := range policy.Spec.Sources {
 		scopes = append(scopes, informer.Scope{

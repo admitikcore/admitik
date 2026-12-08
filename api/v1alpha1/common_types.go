@@ -21,21 +21,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// TriggerT is what wakes a policy up: the events of some resource types, a schedule, or both
-type TriggerT struct {
-	// Resources are the resource types whose events wake the policy up
-	// +listType=atomic
-	// +kubebuilder:validation:MaxItems=32
-	// +optional
-	Resources []ResourceTriggerT `json:"resources,omitempty"`
-
-	// Schedules are cron expressions that wake the policy up with no object in the context
-	// +listType=set
-	// +kubebuilder:validation:MaxItems=16
-	// +optional
-	Schedules []string `json:"schedules,omitempty"`
-}
-
 // ResourceTriggerT is a resource type whose events wake the policy up
 type ResourceTriggerT struct {
 	metav1.GroupVersionResource `json:",inline"`

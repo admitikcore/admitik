@@ -49,7 +49,7 @@ func (r *ClusterGenerationPolicyReconciler) ReconcileClusterGenerationPolicy(ctx
 	}
 
 	// Every trigger becomes one watch, as narrow as its filters allow
-	scopes, scopesErr := trigger.Scopes(r.Dependencies.Mapper, resourceManifest.Spec.Triggers.Resources)
+	scopes, scopesErr := trigger.Scopes(r.Dependencies.Mapper, resourceManifest.Spec.Triggers)
 	if scopesErr != nil {
 		logger.Error(scopesErr, "some triggers could not be resolved: their watches are wider than needed")
 	}

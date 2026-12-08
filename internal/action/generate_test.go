@@ -102,9 +102,9 @@ func generationPolicy(template string, conditions ...v1alpha1.ConditionT) *v1alp
 	return &v1alpha1.ClusterGenerationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "make-configmap"},
 		Spec: v1alpha1.ClusterGenerationPolicySpec{
-			Triggers: v1alpha1.TriggerT{Resources: []v1alpha1.ResourceTriggerT{{
+			Triggers: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "namespaces"},
-			}}},
+			}},
 			Conditions: conditions,
 			Objects: []v1alpha1.ObjectT{{
 				Definition: v1alpha1.ObjectDefinitionT{Engine: "plain", Template: template},
@@ -174,7 +174,7 @@ func TestGenerateWritesTheRenderedObject(t *testing.T) {
 
 func TestProcessWritesNothingWhenTheObjectIsOutOfTheFilters(t *testing.T) {
 	policy := generationPolicy(generatedConfigMap)
-	policy.Spec.Triggers.Resources[0].Filters = &v1alpha1.FiltersT{
+	policy.Spec.Triggers[0].Filters = &v1alpha1.FiltersT{
 		Metadata: &v1alpha1.MetadataMatchT{MatchLabels: map[string]string{"team": "core"}},
 	}
 
@@ -190,7 +190,7 @@ func TestProcessWritesNothingWhenTheObjectIsOutOfTheFilters(t *testing.T) {
 
 func TestProcessWritesWhenTheObjectPassesTheFilters(t *testing.T) {
 	policy := generationPolicy(generatedConfigMap)
-	policy.Spec.Triggers.Resources[0].Filters = &v1alpha1.FiltersT{
+	policy.Spec.Triggers[0].Filters = &v1alpha1.FiltersT{
 		Metadata: &v1alpha1.MetadataMatchT{MatchLabels: map[string]string{"team": "core"}},
 	}
 

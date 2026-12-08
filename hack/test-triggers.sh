@@ -147,14 +147,13 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-a]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-a]
 	  conditions:
 	    - name: not-the-flagged
 	      engine: cel
@@ -171,15 +170,14 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchRegex:
-	              expression: "^poc-"
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchRegex:
+	            expression: "^poc-"
 	  conditions:
 	    - name: not-the-flagged
 	      engine: cel
@@ -196,17 +194,16 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-b]
-	          metadata:
-	            matchLabels:
-	              tier: backend
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-b]
+	        metadata:
+	          matchLabels:
+	            tier: backend
 	  conditions:
 	    - name: not-the-flagged
 	      engine: cel
@@ -223,21 +220,20 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: configmaps
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-a]
-	      - group: ""
-	        version: v1
-	        resource: configmaps
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-b]
+	    - group: ""
+	      version: v1
+	      resource: configmaps
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-a]
+	    - group: ""
+	      version: v1
+	      resource: configmaps
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-b]
 	  conditions:
 	    - name: not-the-flagged
 	      engine: cel
@@ -254,28 +250,27 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-c]
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-c]
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-c]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-c]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-c]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-c]
 	  conditions:
 	    - name: not-the-flagged
 	      engine: cel
@@ -292,14 +287,13 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: namespaces
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-a]
+	    - group: ""
+	      version: v1
+	      resource: namespaces
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-a]
 	  conditions:
 	    - name: not-that-one
 	      engine: cel
@@ -316,15 +310,14 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: configmaps
-	        operations: [CREATE]
-	        filters:
-	          name:
-	            matchRegex:
-	              expression: "^never-"
+	    - group: ""
+	      version: v1
+	      resource: configmaps
+	      operations: [CREATE]
+	      filters:
+	        name:
+	          matchRegex:
+	            expression: "^never-"
 	  message:
 	    engine: plain
 	    template: blocked by v7
@@ -335,21 +328,20 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	  name: g2-watched
 	spec:
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: configmaps
-	        filters:
-	          metadata:
-	            matchLabels:
-	              watch: "yes"
-	      - group: ""
-	        version: v1
-	        resource: configmaps
-	        filters:
-	          name:
-	            matchRegex:
-	              expression: "^never-"
+	    - group: ""
+	      version: v1
+	      resource: configmaps
+	      filters:
+	        metadata:
+	          matchLabels:
+	            watch: "yes"
+	    - group: ""
+	      version: v1
+	      resource: configmaps
+	      filters:
+	        name:
+	          matchRegex:
+	            expression: "^never-"
 	  objects:
 	    - definition:
 	        engine: plain+cel
@@ -372,11 +364,10 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: configmaps
-	        operations: [DELETE]
+	    - group: ""
+	      version: v1
+	      resource: configmaps
+	      operations: [DELETE]
 	  conditions:
 	    - name: any-name-passes
 	      engine: cel
@@ -392,14 +383,13 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	  name: m1-mutates-a
 	spec:
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [poc-a]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [poc-a]
 	  patch:
 	    type: jsonmerge
 	    engine: plain
@@ -414,21 +404,20 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	  name: g1-baseline
 	spec:
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: namespaces
-	        filters:
-	          metadata:
-	            matchLabels:
-	              team: core
-	      - group: ""
-	        version: v1
-	        resource: namespaces
-	        filters:
-	          name:
-	            matchRegex:
-	              expression: "^poc-"
+	    - group: ""
+	      version: v1
+	      resource: namespaces
+	      filters:
+	        metadata:
+	          matchLabels:
+	            team: core
+	    - group: ""
+	      version: v1
+	      resource: namespaces
+	      filters:
+	        name:
+	          matchRegex:
+	            expression: "^poc-"
 	  objects:
 	    - definition:
 	        engine: plain+cel
@@ -615,14 +604,13 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: [cel-a, cel-b]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: [cel-a, cel-b]
 	  sources:
 	    - group: ""
 	      version: v1
@@ -667,14 +655,13 @@ ${KUBECTL} apply -f - >/dev/null <<-'YAML'
 	spec:
 	  failureAction: enforce
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
-	        filters:
-	          namespace:
-	            matchList: ["{{cel: object.metadata.namespace }}"]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
+	      filters:
+	        namespace:
+	          matchList: ["{{cel: object.metadata.namespace }}"]
 	  message:
 	    engine: plain
 	    template: blocked by v9
@@ -711,10 +698,9 @@ reject "a validation policy without operations" <<-YAML
 	  name: no-operations
 	spec:
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
+	    - group: ""
+	      version: v1
+	      resource: pods
 	  message:
 	    engine: plain
 	    template: no
@@ -727,11 +713,10 @@ reject "a validation policy with a schedule" <<-YAML
 	  name: scheduled
 	spec:
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [CREATE]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [CREATE]
 	    schedules: ["0 3 * * *"]
 	  message:
 	    engine: plain
@@ -763,11 +748,10 @@ reject "a generation policy that wakes up on DELETE" <<-YAML
 	  name: wakes-on-delete
 	spec:
 	  triggers:
-	    resources:
-	      - group: ""
-	        version: v1
-	        resource: pods
-	        operations: [DELETE]
+	    - group: ""
+	      version: v1
+	      resource: pods
+	      operations: [DELETE]
 	  objects:
 	    - definition:
 	        engine: plain

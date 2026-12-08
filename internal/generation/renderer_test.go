@@ -95,9 +95,9 @@ func policy(templates ...string) *v1alpha1.ClusterGenerationPolicy {
 	return &v1alpha1.ClusterGenerationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "namespace-baseline"},
 		Spec: v1alpha1.ClusterGenerationPolicySpec{
-			Triggers: v1alpha1.TriggerT{Resources: []v1alpha1.ResourceTriggerT{{
+			Triggers: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "namespaces"},
-			}}},
+			}},
 			Objects: objects,
 		},
 	}

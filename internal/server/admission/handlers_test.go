@@ -173,10 +173,10 @@ func mutationPolicy(name, patchType, engine, patchTemplate string) *v1alpha1.Clu
 	return &v1alpha1.ClusterMutationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: v1alpha1.ClusterMutationPolicySpec{
-			Triggers: v1alpha1.TriggerT{Resources: []v1alpha1.ResourceTriggerT{{
+			Triggers: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "configmaps"},
 				Operations:           []admissionregv1.OperationType{admissionregv1.Create},
-			}}},
+			}},
 			Patch: v1alpha1.PatchT{Type: patchType, Engine: engine, Template: patchTemplate},
 		},
 	}
@@ -259,10 +259,10 @@ func validationPolicy(name, failureAction, message string) *v1alpha1.ClusterVali
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: v1alpha1.ClusterValidationPolicySpec{
 			FailureAction: failureAction,
-			Triggers: v1alpha1.TriggerT{Resources: []v1alpha1.ResourceTriggerT{{
+			Triggers: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "configmaps"},
 				Operations:           []admissionregv1.OperationType{admissionregv1.Create},
-			}}},
+			}},
 			Conditions: []v1alpha1.ConditionT{{
 				Name:   "always-fails",
 				Engine: "plain",
@@ -354,7 +354,7 @@ func TestValidationAllowsWhenTheConditionsPass(t *testing.T) {
 
 func TestValidationOfADeletionSeesTheObjectBeingRemoved(t *testing.T) {
 	policy := validationPolicy("enforced", v1alpha1.ValidationFailureActionEnforce, "no")
-	policy.Spec.Triggers.Resources[0].Operations = []admissionregv1.OperationType{admissionregv1.Delete}
+	policy.Spec.Triggers[0].Operations = []admissionregv1.OperationType{admissionregv1.Delete}
 
 	// The conditions read the object, which a deletion only carries as the previous state
 	policy.Spec.Conditions = []v1alpha1.ConditionT{{

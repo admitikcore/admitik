@@ -121,7 +121,7 @@ func (s *HttpServer) handleMutationRequest(response http.ResponseWriter, request
 	for _, cmPolicyObj := range cmPolicyList {
 
 		filters, compileErr := s.dependencies.Triggers.Compile(
-			cmPolicyObj.Name, cmPolicyObj.ResourceVersion, cmPolicyObj.Spec.Triggers.Resources)
+			cmPolicyObj.Name, cmPolicyObj.ResourceVersion, cmPolicyObj.Spec.Triggers)
 
 		if compileErr != nil {
 			logger.Error(compileErr, "the filters of a trigger cannot be compiled",

@@ -53,7 +53,7 @@ func (r *ClusterMutationPolicyReconciler) ReconcileClusterMutationPolicy(
 
 	logger := log.FromContext(ctx)
 
-	watched := controller.WatchedTypes(resourceManifest.Spec.Triggers.Resources)
+	watched := controller.WatchedTypes(resourceManifest.Spec.Triggers)
 
 	// Update the registry store
 	if eventType == watch.Deleted {
@@ -152,7 +152,7 @@ func (r *ClusterMutationPolicyReconciler) watchedTypes(ctx context.Context) ([]s
 
 	patterns := []string{}
 	for index := range policies.Items {
-		patterns = append(patterns, controller.WatchedTypes(policies.Items[index].Spec.Triggers.Resources)...)
+		patterns = append(patterns, controller.WatchedTypes(policies.Items[index].Spec.Triggers)...)
 	}
 
 	return patterns, nil

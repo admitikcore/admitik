@@ -82,7 +82,7 @@ func policyWith(name string, priority int, resources ...v1alpha1.ResourceTrigger
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: v1alpha1.ClusterMutationPolicySpec{
 			Priority: priority,
-			Triggers: v1alpha1.TriggerT{Resources: resources},
+			Triggers: resources,
 		},
 	}
 }

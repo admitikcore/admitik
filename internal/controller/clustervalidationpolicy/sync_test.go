@@ -73,7 +73,7 @@ func policyWith(name string, resources ...v1alpha1.ResourceTriggerT) *v1alpha1.C
 	return &v1alpha1.ClusterValidationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: v1alpha1.ClusterValidationPolicySpec{
-			Triggers: v1alpha1.TriggerT{Resources: resources},
+			Triggers: resources,
 		},
 	}
 }

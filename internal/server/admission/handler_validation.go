@@ -113,7 +113,7 @@ func (s *HttpServer) handleValidationRequest(response http.ResponseWriter, reque
 	for _, caPolicyObj := range caPolicyList {
 
 		filters, compileErr := s.dependencies.Triggers.Compile(
-			caPolicyObj.Name, caPolicyObj.ResourceVersion, caPolicyObj.Spec.Triggers.Resources)
+			caPolicyObj.Name, caPolicyObj.ResourceVersion, caPolicyObj.Spec.Triggers)
 
 		if compileErr != nil {
 			logger.Error(compileErr, "the filters of a trigger cannot be compiled",

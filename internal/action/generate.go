@@ -97,7 +97,7 @@ func (g *Generate) Process(
 		handled[policy.GetUniqueIdentifier()] = struct{}{}
 
 		filters, compileErr := g.dependencies.Triggers.Compile(
-			policy.Name, policy.ResourceVersion, policy.Spec.Triggers.Resources)
+			policy.Name, policy.ResourceVersion, policy.Spec.Triggers)
 
 		if compileErr != nil {
 			logger.Error(compileErr, "the filters of a trigger cannot be compiled", "policy", policy.Name)

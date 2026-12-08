@@ -31,14 +31,15 @@ type MessageT struct {
 }
 
 // ClusterValidationPolicySpec defines the desired state of ClusterValidationPolicy
-// +kubebuilder:validation:XValidation:rule="size(self.triggers.resources) > 0",message="set at least one resource trigger"
-// +kubebuilder:validation:XValidation:rule="!has(self.triggers.schedules)",message="a validation policy cannot be scheduled"
-// +kubebuilder:validation:XValidation:rule="self.triggers.resources.all(r, has(r.operations) && size(r.operations) > 0)",message="every resource trigger needs operations"
+// +kubebuilder:validation:XValidation:rule="size(self.triggers) > 0",message="set at least one trigger"
+// +kubebuilder:validation:XValidation:rule="self.triggers.all(r, has(r.operations) && size(r.operations) > 0)",message="every resource trigger needs operations"
 type ClusterValidationPolicySpec struct {
 	FailureAction string `json:"failureAction,omitempty"`
 
 	// Triggers declares which requests wake the policy up
-	Triggers TriggerT `json:"triggers"`
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=32
+	Triggers []ResourceTriggerT `json:"triggers"`
 
 	// Sources represents a list of extra resource-groups to watch and inject in templates
 	// +listType=map
