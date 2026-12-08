@@ -33,6 +33,7 @@ import (
 	policyStore "github.com/admitikcore/admitik/internal/policystore"
 	"github.com/admitikcore/admitik/internal/telemetry"
 	"github.com/admitikcore/admitik/internal/template"
+	"github.com/admitikcore/admitik/internal/trigger"
 )
 
 const (
@@ -63,6 +64,9 @@ type AdmissionServerDependencies struct {
 	// ComposeMutations makes every mutation policy see the object as the previous ones left it.
 	// When disabled, all of them evaluate the object as it arrived
 	ComposeMutations bool
+
+	// Triggers keeps the compiled filters of the policies, so a request does not build them again
+	Triggers *trigger.Cache
 }
 
 // AdmissionServerOptions represents available options that can be passed

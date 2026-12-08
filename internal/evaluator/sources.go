@@ -21,8 +21,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"reflect"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -34,6 +32,7 @@ import (
 	"github.com/admitikcore/admitik/internal/informer"
 	"github.com/admitikcore/admitik/internal/policystore"
 	"github.com/admitikcore/admitik/internal/template"
+	"github.com/admitikcore/admitik/internal/trigger"
 )
 
 // versionOf returns a short identifier for the injected sources, empty when there are none
@@ -157,139 +156,20 @@ func resolveInlineCelExpressionsRecursive(engines *template.Registry, v reflect.
 	return nil
 }
 
-// filterResources applies SourceGroupFiltersT to a list of resources
-func filterResources(resources []*map[string]any, filters *v1alpha1.SourceGroupFiltersT) ([]*map[string]any, error) {
-	if filters == nil {
-		return resources, nil
+// filterResources keeps the objects of the snapshot that pass the filters
+func filterResources(resources []*map[string]any, filters *v1alpha1.FiltersT) ([]*map[string]any, error) {
+
+	filter, err := trigger.CompileFilter(filters)
+	if err != nil {
+		return nil, err
 	}
 
-	// Pre-compile regexes once
-	var namespaceRegex, nameRegex *regexp.Regexp
-	var err error
-
-	if filters.Namespace != nil && filters.Namespace.MatchRegex != nil {
-		namespaceRegex, err = regexp.Compile(filters.Namespace.MatchRegex.Expression)
-		if err != nil {
-			return nil, fmt.Errorf("invalid namespace regex expression %q: %w",
-				filters.Namespace.MatchRegex.Expression, err)
-		}
-	}
-	if filters.Name != nil && filters.Name.MatchRegex != nil {
-		nameRegex, err = regexp.Compile(filters.Name.MatchRegex.Expression)
-		if err != nil {
-			return nil, fmt.Errorf("invalid name regex expression %q: %w",
-				filters.Name.MatchRegex.Expression, err)
-		}
-	}
-
-	results := make([]*map[string]any, 0, len(resources))
-
+	kept := make([]*map[string]any, 0, len(resources))
 	for _, resource := range resources {
-		if matchesFilters(resource, filters, namespaceRegex, nameRegex) {
-			results = append(results, resource)
+		if filter.MatchesObject(*resource) {
+			kept = append(kept, resource)
 		}
 	}
 
-	return results, nil
-}
-
-// matchesFilters checks if a resource matches all specified filters
-func matchesFilters(resource *map[string]any, filters *v1alpha1.SourceGroupFiltersT, nsRegex, nameRegex *regexp.Regexp) bool {
-	metadata, ok := (*resource)["metadata"].(map[string]any)
-	if !ok {
-		return false
-	}
-
-	// Namespace filter
-	if filters.Namespace != nil {
-		namespace, _ := metadata["namespace"].(string)
-		if !matchesNamespaceFilter(namespace, filters.Namespace, nsRegex) {
-			return false
-		}
-	}
-
-	// Name filter
-	if filters.Name != nil {
-		name, _ := metadata["name"].(string)
-		if !matchesNameFilter(name, filters.Name, nameRegex) {
-			return false
-		}
-	}
-
-	// Metadata filter (labels/annotations)
-	if filters.Metadata != nil {
-		if !matchesMetadataFilter(metadata, filters.Metadata) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// matchesNamespaceFilter checks if namespace matches the filter criteria
-func matchesNamespaceFilter(namespace string, filter *v1alpha1.SourceGroupFiltersNamespaceT, regex *regexp.Regexp) bool {
-	// MatchList has precedence
-	if len(filter.MatchList) > 0 {
-		return slices.Contains(filter.MatchList, namespace)
-	}
-
-	// MatchRegex
-	if filter.MatchRegex != nil && regex != nil {
-		matches := regex.MatchString(namespace)
-		if filter.MatchRegex.Negative {
-			return !matches
-		}
-		return matches
-	}
-
-	return true
-}
-
-// matchesNameFilter checks if name matches the filter criteria
-func matchesNameFilter(name string, filter *v1alpha1.SourceGroupFiltersNameT, regex *regexp.Regexp) bool {
-	if len(filter.MatchList) > 0 {
-		return slices.Contains(filter.MatchList, name)
-	}
-
-	if filter.MatchRegex != nil && regex != nil {
-		matches := regex.MatchString(name)
-		if filter.MatchRegex.Negative {
-			return !matches
-		}
-		return matches
-	}
-
-	return true
-}
-
-// matchesMetadataFilter checks if labels and annotations match the filter criteria
-func matchesMetadataFilter(metadata map[string]any, filter *v1alpha1.SourceGroupFiltersMetadataT) bool {
-	// Labels
-	if len(filter.MatchLabels) > 0 {
-		labels, _ := metadata["labels"].(map[string]any)
-		if !isMapSubset(labels, filter.MatchLabels) {
-			return false
-		}
-	}
-
-	// Annotations
-	if len(filter.MatchAnnotations) > 0 {
-		annotations, _ := metadata["annotations"].(map[string]any)
-		if !isMapSubset(annotations, filter.MatchAnnotations) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// isMapSubset checks if all expected key-value pairs exist in source map
-func isMapSubset(source map[string]any, expected map[string]string) bool {
-	for k, v := range expected {
-		val, ok := source[k].(string)
-		if !ok || val != v {
-			return false
-		}
-	}
-	return true
+	return kept, nil
 }

@@ -28,12 +28,23 @@ import (
 
 	//
 	"github.com/admitikcore/admitik/api/v1alpha1"
+	admissionregv1 "k8s.io/api/admissionregistration/v1"
+
+	//
 	"github.com/admitikcore/admitik/internal/common"
 	"github.com/admitikcore/admitik/internal/generation"
+	"github.com/admitikcore/admitik/internal/informer"
 	"github.com/admitikcore/admitik/internal/kubeapply"
 	"github.com/admitikcore/admitik/internal/policystore"
 	"github.com/admitikcore/admitik/internal/telemetry"
+	"github.com/admitikcore/admitik/internal/trigger"
 )
+
+// operationsWithoutDeclaration are the ones that wake a policy up when its trigger declares none
+var operationsWithoutDeclaration = []admissionregv1.OperationType{
+	admissionregv1.Create,
+	admissionregv1.Update,
+}
 
 const (
 	// GenerationPolicyKind is written on the generated objects as their origin
@@ -50,6 +61,9 @@ type GenerateDependencies struct {
 	Renderer *generation.Renderer
 	Writer   *kubeapply.Writer
 
+	// Triggers keeps the compiled filters of the policies, so an event does not build them again
+	Triggers *trigger.Cache
+
 	Metrics *telemetry.Recorder
 }
 
@@ -65,7 +79,34 @@ func (g *Generate) Process(
 	operation := common.GetNormalizedOperation(eventType)
 	resource := watchedResourceLabel(resourceType)
 
+	scope, err := informer.ParseScope(resourceType)
+	if err != nil {
+		logger.Error(err, "the event of a watch cannot be dispatched")
+		return
+	}
+
+	// Two triggers of the same policy can be watched by different scopes, and both can hold the
+	// same object: the policy runs once per event
+	handled := map[string]struct{}{}
+
 	for _, policy := range g.dependencies.Policies.Store.GetResources(resourceType) {
+
+		if _, done := handled[policy.GetUniqueIdentifier()]; done {
+			continue
+		}
+		handled[policy.GetUniqueIdentifier()] = struct{}{}
+
+		filters, compileErr := g.dependencies.Triggers.Compile(
+			policy.Name, policy.ResourceVersion, policy.Spec.Triggers)
+
+		if compileErr != nil {
+			logger.Error(compileErr, "the filters of a trigger cannot be compiled", "policy", policy.Name)
+			continue
+		}
+
+		if !filters.Accepts(scope, operation, object[0], operationsWithoutDeclaration) {
+			continue
+		}
 
 		started := time.Now()
 

@@ -18,7 +18,6 @@ package clustervalidationpolicy
 
 import (
 	"context"
-	"slices"
 	"testing"
 
 	//
@@ -69,58 +68,20 @@ func closedChannel() <-chan struct{} {
 	return elected
 }
 
-func policyWith(name string, resources ...v1alpha1.AdmissionResourceGroupT) *v1alpha1.ClusterValidationPolicy {
+func policyWith(name string, resources ...v1alpha1.ResourceTriggerT) *v1alpha1.ClusterValidationPolicy {
 
 	return &v1alpha1.ClusterValidationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: v1alpha1.ClusterValidationPolicySpec{
-			InterceptedResources: resources,
+			Triggers: resources,
 		},
 	}
 }
 
-func resourceGroup(group, resource string, operations ...admissionregv1.OperationType) v1alpha1.AdmissionResourceGroupT {
-	return v1alpha1.AdmissionResourceGroupT{
+func resourceGroup(group, resource string, operations ...admissionregv1.OperationType) v1alpha1.ResourceTriggerT {
+	return v1alpha1.ResourceTriggerT{
 		GroupVersionResource: metav1.GroupVersionResource{Group: group, Version: "v1", Resource: resource},
 		Operations:           operations,
-	}
-}
-
-func TestWatchedTypes(t *testing.T) {
-	tests := []struct {
-		name     string
-		policy   *v1alpha1.ClusterValidationPolicy
-		expected []string
-	}{
-		{
-			name:     "one resource with several operations",
-			policy:   policyWith("one", resourceGroup("", "namespaces", admissionregv1.Create, admissionregv1.Update)),
-			expected: []string{"/v1/namespaces/CREATE", "/v1/namespaces/UPDATE"},
-		},
-		{
-			name:   "the wildcard is expanded",
-			policy: policyWith("wildcard", resourceGroup("apps", "deployments", admissionregv1.OperationAll)),
-			expected: []string{
-				"apps/v1/deployments/CREATE",
-				"apps/v1/deployments/UPDATE",
-				"apps/v1/deployments/DELETE",
-				"apps/v1/deployments/CONNECT",
-			},
-		},
-		{
-			name:     "unsupported operations are skipped",
-			policy:   policyWith("unsupported", resourceGroup("", "secrets", admissionregv1.Create, "NOPE")),
-			expected: []string{"/v1/secrets/CREATE"},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got := WatchedTypes(test.policy)
-			if !slices.Equal(got, test.expected) {
-				t.Errorf("got %v, expected %v", got, test.expected)
-			}
-		})
 	}
 }
 

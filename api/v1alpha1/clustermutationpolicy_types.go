@@ -33,20 +33,18 @@ type PatchT struct {
 }
 
 // ClusterMutationPolicySpec defines the desired state of ClusterMutationPolicy
+// +kubebuilder:validation:XValidation:rule="size(self.triggers) > 0",message="set at least one trigger"
+// +kubebuilder:validation:XValidation:rule="self.triggers.all(r, has(r.operations) && size(r.operations) > 0)",message="every resource trigger needs operations"
 type ClusterMutationPolicySpec struct {
 
 	// Priority represents the execution order of the policy.
 	// Policies with higher values are evaluated later.
 	Priority int `json:"priority,omitempty"`
 
-	// InterceptedResources represents a list of resource-groups that will be sent to the admissions server to be evaluated
-	// +listType=map
-	// +listMapKey=group
-	// +listMapKey=version
-	// +listMapKey=resource
-	// +listMapKey=name
-	// +listMapKey=namespace
-	InterceptedResources []AdmissionResourceGroupT `json:"interceptedResources"`
+	// Triggers declares which requests wake the policy up
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=32
+	Triggers []ResourceTriggerT `json:"triggers"`
 
 	// Sources represents a list of extra resource-groups to watch and inject in templates
 	// +listType=map

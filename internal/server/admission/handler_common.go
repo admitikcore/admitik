@@ -25,7 +25,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	//
-	"github.com/admitikcore/admitik/api/v1alpha1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	//
 	"github.com/admitikcore/admitik/internal/common"
 	"github.com/admitikcore/admitik/internal/template"
 )
@@ -38,18 +40,27 @@ func (s *HttpServer) populatePolicyDataFromAdmission(adReview *admissionv1.Admis
 	// Store desired operation
 	injectedData.Operation = common.GetNormalizedOperation(adReview.Request.Operation)
 
-	// Store the previous object on updates
-	if injectedData.Operation == common.NormalizedOperationUpdate {
-		err = json.Unmarshal(adReview.Request.OldObject.Raw, &injectedData.OldObject)
-		if err != nil {
-			return fmt.Errorf("failed decoding JSON field 'request.oldObject': %s", err.Error())
+	// A deletion does not carry the object: the request only brings the state it had
+	if len(adReview.Request.Object.Raw) > 0 {
+		if err = json.Unmarshal(adReview.Request.Object.Raw, &injectedData.Object); err != nil {
+			return fmt.Errorf("failed decoding JSON field 'request.object': %s", err.Error())
 		}
 	}
 
-	// Store the object that is being touched
-	err = json.Unmarshal(adReview.Request.Object.Raw, &injectedData.Object)
-	if err != nil {
-		return fmt.Errorf("failed decoding JSON field 'request.object': %s", err.Error())
+	// Store the previous object on updates and on deletions
+	if injectedData.Operation == common.NormalizedOperationUpdate ||
+		injectedData.Operation == common.NormalizedOperationDelete {
+
+		if len(adReview.Request.OldObject.Raw) > 0 {
+			if err = json.Unmarshal(adReview.Request.OldObject.Raw, &injectedData.OldObject); err != nil {
+				return fmt.Errorf("failed decoding JSON field 'request.oldObject': %s", err.Error())
+			}
+		}
+	}
+
+	// The policy sees the object being deleted, which is the one the request carries as previous
+	if len(injectedData.Object) == 0 && len(injectedData.OldObject) > 0 {
+		injectedData.Object = injectedData.OldObject
 	}
 
 	return nil
@@ -85,32 +96,23 @@ func resourceID(resource metav1.GroupVersionResource) string {
 	return common.ResourceLabel(resource.Group, resource.Version, resource.Resource)
 }
 
-// matchesScopes tells whether one of the intercepted resources of a policy covers the object.
-// A scope with an empty namespace or name covers every one of them
-func matchesScopes(
-	scopes []v1alpha1.AdmissionResourceGroupT,
-	resource metav1.GroupVersionResource,
-	namespace, name string,
-) bool {
+// requestObject returns the object under review, or the previous one when the request does not
+// carry it. A deletion only brings the previous state
+func requestObject(data *template.InjectedData) map[string]any {
 
-	for _, scope := range scopes {
-
-		if scope.Group != resource.Group ||
-			scope.Version != resource.Version ||
-			scope.Resource != resource.Resource {
-			continue
-		}
-
-		if scope.Namespace != "" && scope.Namespace != namespace {
-			continue
-		}
-
-		if scope.Name != "" && scope.Name != name {
-			continue
-		}
-
-		return true
+	if len(data.Object) > 0 {
+		return data.Object
 	}
 
-	return false
+	return data.OldObject
+}
+
+// schemaGVR converts the resource type of a request into the one the triggers use
+func schemaGVR(resource metav1.GroupVersionResource) schema.GroupVersionResource {
+
+	return schema.GroupVersionResource{
+		Group:    resource.Group,
+		Version:  resource.Version,
+		Resource: resource.Resource,
+	}
 }

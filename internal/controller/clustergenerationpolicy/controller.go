@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	//
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/utils/ptr"
@@ -47,6 +48,10 @@ type Reaper interface {
 
 type ClusterGenerationPolicyControllerDependencies struct {
 	ClusterGenerationPolicyRegistry *policyStore.PolicyStore[*v1alpha1.ClusterGenerationPolicy]
+
+	// Mapper resolves the resource type of a trigger, so its watch is as narrow as its filters
+	// allow. A nil mapper leaves every watch as wide as its resource type
+	Mapper meta.RESTMapper
 
 	// Reaper removes the generated objects when the policy asks for it. It can be nil
 	Reaper Reaper

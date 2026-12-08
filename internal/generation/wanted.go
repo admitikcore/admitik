@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	//
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/admitikcore/admitik/api/v1alpha1"
 	"github.com/admitikcore/admitik/internal/common"
 	"github.com/admitikcore/admitik/internal/informer"
+	"github.com/admitikcore/admitik/internal/trigger"
 )
 
 // ErrNotReady is returned when the objects a policy watches are not in the cache yet
@@ -61,6 +63,10 @@ type Watches interface {
 type Desired struct {
 	Renderer *Renderer
 	Watches  Watches
+
+	// Mapper resolves the scope of a trigger, so the watches asked for here are the ones the
+	// background controller registered
+	Mapper meta.RESTMapper
 }
 
 // For returns every object the policy generates for the objects it watches, read from the
@@ -73,24 +79,42 @@ func (d *Desired) For(policy *v1alpha1.ClusterGenerationPolicy) (Set, error) {
 
 	wanted := Set{}
 
+	scopes, scopesErr := d.scopesOf(policy)
+	if scopesErr != nil {
+		return nil, scopesErr
+	}
+
 	// Without a filled cache the policy would look like it wants nothing, and the worker would
 	// delete everything it ever wrote. A missing source is the same problem: the objects would be
 	// rendered without it and their names and namespaces could point somewhere else
-	for _, scope := range scopesOf(policy) {
+	for _, scope := range scopes {
 		if !d.Watches.ScopeSynced(scope) {
 			return nil, fmt.Errorf("watch %s: %w", scope, ErrNotReady)
 		}
 	}
 
-	for _, watched := range policy.Spec.WatchedResources {
+	for _, resource := range policy.Spec.Triggers {
 
-		scope := scopeOf(watched)
+		scope, err := trigger.Scope(d.Mapper, resource)
+		if err != nil {
+			return nil, err
+		}
+
+		filter, err := trigger.CompileFilter(resource.Filters)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", trigger.GVR(resource), err)
+		}
 
 		for _, object := range d.Watches.Snapshot(scope).Objects {
 
 			// An object on its way out does not want anything: its generated objects are
 			// reaped now, not when its last finalizer is done
 			if BeingDeleted(*object) {
+				continue
+			}
+
+			// The watch can be wider than the filters: what they leave out wants nothing
+			if !filter.MatchesObject(*object) {
 				continue
 			}
 
@@ -126,14 +150,10 @@ func BeingDeleted(object map[string]any) bool {
 	return exists && deletionTimestamp != nil && deletionTimestamp != ""
 }
 
-// scopesOf returns the watches a policy needs filled: the objects it watches and its sources
-func scopesOf(policy *v1alpha1.ClusterGenerationPolicy) []informer.Scope {
+// scopesOf returns the watches a policy needs filled: the ones of its triggers and its sources
+func (d *Desired) scopesOf(policy *v1alpha1.ClusterGenerationPolicy) ([]informer.Scope, error) {
 
-	scopes := make([]informer.Scope, 0, len(policy.Spec.WatchedResources)+len(policy.Spec.Sources))
-
-	for _, watched := range policy.Spec.WatchedResources {
-		scopes = append(scopes, scopeOf(watched))
-	}
+	scopes, scopesErr := trigger.Scopes(d.Mapper, policy.Spec.Triggers)
 
 	for _, source := range policy.Spec.Sources {
 		scopes = append(scopes, informer.Scope{
@@ -145,19 +165,5 @@ func scopesOf(policy *v1alpha1.ClusterGenerationPolicy) []informer.Scope {
 		})
 	}
 
-	return scopes
-}
-
-// scopeOf returns the watch a resource group describes
-func scopeOf(watched v1alpha1.ResourceGroupT) informer.Scope {
-
-	return informer.Scope{
-		GVR: schema.GroupVersionResource{
-			Group:    watched.Group,
-			Version:  watched.Version,
-			Resource: watched.Resource,
-		},
-		Namespace: watched.Namespace,
-		Name:      watched.Name,
-	}
+	return scopes, scopesErr
 }

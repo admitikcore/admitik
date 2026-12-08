@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	//
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
@@ -46,23 +45,13 @@ const (
 	ValidatingWebhookConfigurationName = "admitik-cluster-validation-policy"
 )
 
-var (
-	AdmissionOperations = []admissionregv1.OperationType{
-		admissionregv1.Create,
-		admissionregv1.Update,
-		admissionregv1.Delete,
-		admissionregv1.Connect}
-
-	//
-)
-
 // ReconcileClusterValidationPolicy keeps internal ClusterValidationPolicy resources' registry up-to-date
 func (r *ClusterValidationPolicyReconciler) ReconcileClusterValidationPolicy(
 	ctx context.Context, eventType watch.EventType, resourceManifest *v1alpha1.ClusterValidationPolicy) (err error) {
 
 	logger := log.FromContext(ctx)
 
-	watched := WatchedTypes(resourceManifest)
+	watched := controller.WatchedTypes(resourceManifest.Spec.Triggers)
 
 	// Update the registry store
 	if eventType == watch.Deleted {
@@ -92,43 +81,6 @@ func (r *ClusterValidationPolicyReconciler) ReconcileClusterValidationPolicy(
 	}
 
 	return r.SyncWebhookConfiguration(ctx)
-}
-
-// WatchedTypes returns the collection keys the policy applies to, expressed as
-// {group}/{version}/{resource}/{operation}
-func WatchedTypes(policy *v1alpha1.ClusterValidationPolicy) []string {
-
-	watched := []string{}
-
-	for _, intercResourceGroup := range policy.Spec.InterceptedResources {
-
-		operations := intercResourceGroup.Operations
-		if slices.Contains(operations, admissionregv1.OperationAll) {
-			operations = AdmissionOperations
-		}
-
-		for _, operation := range operations {
-
-			if !slices.Contains(AdmissionOperations, operation) {
-				continue
-			}
-
-			watchedType := strings.Join([]string{
-				intercResourceGroup.Group,
-				intercResourceGroup.Version,
-				intercResourceGroup.Resource,
-				string(operation),
-			}, "/")
-
-			if slices.Contains(watched, watchedType) {
-				continue
-			}
-
-			watched = append(watched, watchedType)
-		}
-	}
-
-	return watched
 }
 
 // SyncWebhookConfiguration writes the webhook configuration the cluster should have, built from
@@ -181,7 +133,7 @@ func (r *ClusterValidationPolicyReconciler) watchedTypes(ctx context.Context) ([
 
 	patterns := []string{}
 	for index := range policies.Items {
-		patterns = append(patterns, WatchedTypes(&policies.Items[index])...)
+		patterns = append(patterns, controller.WatchedTypes(policies.Items[index].Spec.Triggers)...)
 	}
 
 	return patterns, nil

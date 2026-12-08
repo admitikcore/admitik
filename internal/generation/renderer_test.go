@@ -95,7 +95,7 @@ func policy(templates ...string) *v1alpha1.ClusterGenerationPolicy {
 	return &v1alpha1.ClusterGenerationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "namespace-baseline"},
 		Spec: v1alpha1.ClusterGenerationPolicySpec{
-			WatchedResources: []v1alpha1.ResourceGroupT{{
+			Triggers: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "namespaces"},
 			}},
 			Objects: objects,
@@ -198,9 +198,9 @@ func TestRenderReportsASourceFailureWithoutStopping(t *testing.T) {
 	withBrokenSource := policy(quota)
 	withBrokenSource.Spec.Sources = []v1alpha1.SourceGroupT{{
 		GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "secrets"},
-		Filters: &v1alpha1.SourceGroupFiltersT{
-			Name: &v1alpha1.SourceGroupFiltersNameT{
-				MatchRegex: &v1alpha1.SourceGroupFiltersRegexT{Expression: "("},
+		Filters: &v1alpha1.FiltersT{
+			Name: &v1alpha1.StringMatchT{
+				MatchRegex: &v1alpha1.RegexMatchT{Expression: "("},
 			},
 		},
 	}}

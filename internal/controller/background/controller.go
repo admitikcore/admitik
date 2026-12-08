@@ -18,15 +18,12 @@ package background
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	//
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -157,7 +154,7 @@ func (r *Controller) reconcileInformers() {
 
 	for resourceType, processors := range watched {
 
-		scope, err := scopeFromString(resourceType)
+		scope, err := informer.ParseScope(resourceType)
 		if err != nil {
 			logger.Error(err, resourceInformerParsingError, "resource", resourceType)
 			continue
@@ -194,24 +191,4 @@ func (r *Controller) dispatchTo(resourceType string) informer.EventHandlerFunc {
 		r.dispatcher.Dispatch(resourceType, eventType, obj.Object, oldObj.Object)
 		return nil
 	}
-}
-
-// scopeFromString parses a watched resource expressed as {group}/{version}/{resource}/{namespace}/{name}
-func scopeFromString(resourceType string) (informer.Scope, error) {
-
-	parts := strings.Split(resourceType, "/")
-	if len(parts) != 5 {
-		return informer.Scope{}, fmt.Errorf(
-			"invalid watched resource '%s': expected {group}/{version}/{resource}/{namespace}/{name}", resourceType)
-	}
-
-	return informer.Scope{
-		GVR: schema.GroupVersionResource{
-			Group:    parts[0],
-			Version:  parts[1],
-			Resource: parts[2],
-		},
-		Namespace: parts[3],
-		Name:      parts[4],
-	}, nil
 }

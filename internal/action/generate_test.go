@@ -23,12 +23,13 @@ import (
 	//
 
 	//
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	dynamicFake "k8s.io/client-go/dynamic/fake"
 
 	//
@@ -45,10 +46,12 @@ import (
 	"github.com/admitikcore/admitik/internal/template/gotmpl"
 	"github.com/admitikcore/admitik/internal/template/plain"
 	"github.com/admitikcore/admitik/internal/template/starlark"
+	"github.com/admitikcore/admitik/internal/trigger"
 )
 
-// watched is the key the policies are indexed by, as {group}/{version}/{resource}/{namespace}/{name}
-const watched = "/v1/namespaces//"
+// watched is the key the policies are indexed by, as
+// {group}/{version}/{resource}/{namespace}/{name}/{labelSelector}
+const watched = "/v1/namespaces///"
 
 // generatedConfigMap is a valid object for the templates of these tests
 const generatedConfigMap = `
@@ -84,10 +87,8 @@ func newTestWriter(t *testing.T) (*kubeapply.Writer, *dynamicFake.FakeDynamicCli
 	mapper := meta.NewDefaultRESTMapper(nil)
 	mapper.Add(schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"}, meta.RESTScopeNamespace)
 
+	// The scheme stays empty, so the fake client keeps the objects unstructured, like the real one
 	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme: %v", err)
-	}
 
 	client := dynamicFake.NewSimpleDynamicClientWithCustomListKinds(
 		scheme,
@@ -101,7 +102,7 @@ func generationPolicy(template string, conditions ...v1alpha1.ConditionT) *v1alp
 	return &v1alpha1.ClusterGenerationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "make-configmap"},
 		Spec: v1alpha1.ClusterGenerationPolicySpec{
-			WatchedResources: []v1alpha1.ResourceGroupT{{
+			Triggers: []v1alpha1.ResourceTriggerT{{
 				GroupVersionResource: metav1.GroupVersionResource{Version: "v1", Resource: "namespaces"},
 			}},
 			Conditions: conditions,
@@ -112,7 +113,7 @@ func generationPolicy(template string, conditions ...v1alpha1.ConditionT) *v1alp
 	}
 }
 
-func newTestGenerate(t *testing.T, policy *v1alpha1.ClusterGenerationPolicy) *Generate {
+func newTestGenerate(t *testing.T, policy *v1alpha1.ClusterGenerationPolicy) (*Generate, dynamic.Interface) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -121,14 +122,15 @@ func newTestGenerate(t *testing.T, policy *v1alpha1.ClusterGenerationPolicy) *Ge
 	store.Store.AddOrUpdateResource(watched, policy)
 
 	engines := testEngines(t)
-	writer, _ := newTestWriter(t)
+	writer, client := newTestWriter(t)
 
 	return NewGenerate(GenerateDependencies{
 		Policies: store,
 		Renderer: generation.NewRenderer(
 			evaluator.New(engines, informer.NewPool(&ctx, nil, 0)), engines),
-		Writer: writer,
-	})
+		Writer:   writer,
+		Triggers: &trigger.Cache{},
+	}), client
 }
 
 // singleLine returns the only decision line of a policy, or fails when there is more than one
@@ -151,7 +153,7 @@ func watchedObject() map[string]any {
 }
 
 func TestGenerateWritesTheRenderedObject(t *testing.T) {
-	action := newTestGenerate(t, generationPolicy(generatedConfigMap))
+	action, _ := newTestGenerate(t, generationPolicy(generatedConfigMap))
 
 	lines := action.generate(context.Background(),
 		generationPolicy(generatedConfigMap), "CREATE", watch.Added,
@@ -170,7 +172,54 @@ func TestGenerateWritesTheRenderedObject(t *testing.T) {
 	}
 }
 
-func TestGenerateWritesNothingWhenTheTriggerIsGone(t *testing.T) {
+func TestProcessWritesNothingWhenTheObjectIsOutOfTheFilters(t *testing.T) {
+	policy := generationPolicy(generatedConfigMap)
+	policy.Spec.Triggers[0].Filters = &v1alpha1.FiltersT{
+		Metadata: &v1alpha1.MetadataMatchT{MatchLabels: map[string]string{"team": "core"}},
+	}
+
+	action, client := newTestGenerate(t, policy)
+
+	// The watch is wider than the filters: the object arrives and has to be left out
+	action.Process(context.Background(), watched, watch.Added, watchedObject())
+
+	if written := writtenConfigMaps(t, client); len(written) != 0 {
+		t.Errorf("got %d objects written, expected none", len(written))
+	}
+}
+
+func TestProcessWritesWhenTheObjectPassesTheFilters(t *testing.T) {
+	policy := generationPolicy(generatedConfigMap)
+	policy.Spec.Triggers[0].Filters = &v1alpha1.FiltersT{
+		Metadata: &v1alpha1.MetadataMatchT{MatchLabels: map[string]string{"team": "core"}},
+	}
+
+	action, client := newTestGenerate(t, policy)
+
+	object := watchedObject()
+	object["metadata"].(map[string]any)["labels"] = map[string]any{"team": "core"}
+
+	action.Process(context.Background(), watched, watch.Added, object)
+
+	if written := writtenConfigMaps(t, client); len(written) != 1 {
+		t.Errorf("got %d objects written, expected one", len(written))
+	}
+}
+
+// writtenConfigMaps returns the ConfigMaps the action wrote
+func writtenConfigMaps(t *testing.T, client dynamic.Interface) []unstructured.Unstructured {
+	t.Helper()
+
+	objects, err := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).
+		Namespace("default").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	return objects.Items
+}
+
+func TestProcessWritesNothingWhenTheTriggerIsGone(t *testing.T) {
 	policy := generationPolicy(generatedConfigMap)
 
 	ctx := context.Background()
@@ -238,7 +287,7 @@ func TestGenerateWritesNothingWhenTheTriggerIsOnItsWayOut(t *testing.T) {
 }
 
 func TestGenerateSkipsAnObjectThatAlreadyExists(t *testing.T) {
-	action := newTestGenerate(t, generationPolicy(generatedConfigMap))
+	action, _ := newTestGenerate(t, generationPolicy(generatedConfigMap))
 	policy := generationPolicy(generatedConfigMap)
 
 	action.generate(context.Background(), policy, "CREATE", watch.Added,
@@ -264,7 +313,7 @@ func TestGenerateSkipsAPolicyWhoseConditionsAreNotMet(t *testing.T) {
 		Value:  "yes",
 	})
 
-	action := newTestGenerate(t, policy)
+	action, _ := newTestGenerate(t, policy)
 
 	line := singleLine(t, action.generate(context.Background(), policy, "CREATE", watch.Added,
 		[]map[string]any{watchedObject()}).lines)
@@ -284,7 +333,7 @@ func TestGenerateSkipsAPolicyWhoseConditionsAreNotMet(t *testing.T) {
 func TestGenerateFailsWhenTheRenderedObjectIsNotYAML(t *testing.T) {
 	policy := generationPolicy("this is not an object")
 
-	action := newTestGenerate(t, policy)
+	action, _ := newTestGenerate(t, policy)
 
 	line := singleLine(t, action.generate(context.Background(), policy, "CREATE", watch.Added,
 		[]map[string]any{watchedObject()}).lines)
@@ -342,7 +391,7 @@ metadata:
   namespace: default
 `)
 
-	action := newTestGenerate(t, policy)
+	action, _ := newTestGenerate(t, policy)
 
 	line := singleLine(t, action.generate(context.Background(), policy, "CREATE", watch.Added,
 		[]map[string]any{watchedObject()}).lines)

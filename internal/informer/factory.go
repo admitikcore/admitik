@@ -43,6 +43,7 @@ const (
 	informerStoppedMessage         = "Informer has been stopped"
 	informerContextFinishedMessage = "Informer finished by context"
 	informerKilledMessage          = "Informer killed by StopSignal"
+	informerSyncedMessage          = "Informer cache is filled"
 )
 
 // EventHandlerFunc is the signature of the functions called for every event received by an informer
@@ -244,7 +245,8 @@ func (r *Informer) Start() {
 
 	//
 	logger := log.FromContext(*r.dependencies.Context).
-		WithValues("gvr", r.options.GVR, "namespace", r.options.Namespace)
+		WithValues("gvr", r.options.GVR, "namespace", r.options.Namespace,
+			"fieldSelector", r.options.FieldSelector, "labelSelector", r.options.LabelSelector)
 
 	// Listen to cancellation of parent context and propagate stopChan
 	go func() {
@@ -256,6 +258,16 @@ func (r *Informer) Start() {
 			logger.Info(informerKilledMessage)
 			return
 		}
+	}()
+
+	// A scope that cannot be narrowed holds every object of the resource type, which is what makes
+	// the difference between two policies watching the same type
+	go func() {
+		if !cache.WaitForCacheSync(r.stopChan, r.HasSynced) {
+			return
+		}
+
+		logger.Info(informerSyncedMessage, "objects", len(r.GetStore().List()))
 	}()
 
 	//

@@ -54,12 +54,14 @@ kubectl apply -f - >/dev/null <<-YAML
 	  name: bundle-check
 	spec:
 	  failureAction: Enforce
-	  interceptedResources:
+	  triggers:
 	    - group: ""
 	      version: v1
 	      resource: configmaps
 	      operations: [CREATE]
-	      namespace: ${POLICY_NAMESPACE}
+	      filters:
+	        namespace:
+	          matchList: [${POLICY_NAMESPACE}]
 	  conditions:
 	    - name: deny
 	      engine: plain
