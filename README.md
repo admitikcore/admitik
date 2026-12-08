@@ -122,7 +122,7 @@ The full documentation lives at **[admitik.dev](https://admitik.dev)**:
 
 ```console
 helm install admitik oci://ghcr.io/admitikcore/admitik/charts/admitik \
-  --version 1.12.0 --namespace admitik --create-namespace
+  --version 2.0.0 --namespace admitik --create-namespace
 ```
 
 There is also a plain `install.yaml` attached to every release, for the people who do not use Helm.
