@@ -75,17 +75,13 @@ func TestEnsureReturnsTheSameInformerPerScope(t *testing.T) {
 }
 
 func TestEnsureDeliversEventsToEveryConsumer(t *testing.T) {
-	pool := newTestPool(t, testObject("existing"))
+	pool := newTestPool(t)
 	scope := Scope{GVR: poolGVR}
 
-	var mutex sync.Mutex
 	received := map[string]int{}
 
 	handlerFor := func(consumer string) EventHandlerFunc {
 		return func(watch.EventType, *unstructured.Unstructured, *unstructured.Unstructured) error {
-			mutex.Lock()
-			defer mutex.Unlock()
-
 			received[consumer]++
 			return nil
 		}
@@ -98,21 +94,15 @@ func TestEnsureDeliversEventsToEveryConsumer(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		mutex.Lock()
-		done := received["consumer-a"] > 0 && received["consumer-b"] > 0
-		mutex.Unlock()
-
-		if done {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	// The event comes from the scope, not from the informer: a second consumer can subscribe after
+	// the cache has been filled, and waiting for an object event would race with that
+	if err := pool.dispatch(scope)(watch.Added, testObject("existing"), nil); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 
-	mutex.Lock()
-	defer mutex.Unlock()
-	t.Fatalf("both consumers should have received the event, got %v", received)
+	if received["consumer-a"] != 1 || received["consumer-b"] != 1 {
+		t.Errorf("got %v, expected one event per consumer", received)
+	}
 }
 
 func TestEnsureReplacesTheHandlersOfTheSameConsumer(t *testing.T) {
