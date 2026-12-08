@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 #
-# PoC of the trigger refactor against a throwaway kind cluster.
+# Exercises the triggers of the three kinds against a kind cluster.
 #
-# It covers what the filters have to survive: several resource types and several entries of the
-# same resource type in one policy, the same entry repeated, filters that narrow the watch and
-# filters that cannot, a cluster scoped type with a namespace filter, and three kinds of policy
-# reading the same trigger definition.
+# It covers several resource types and several entries of the same resource type in one policy, the
+# same entry repeated, filters that narrow the watch and filters that cannot, a cluster scoped type
+# with a namespace filter, and the three kinds reading the same trigger definition.
 #
 # The cluster has to exist already and have the controller installed:
 #   kind create cluster --name admitik-trigger
-#   kind load docker-image admitik:trigger-poc --name admitik-trigger
+#   kind load docker-image admitik:triggers --name admitik-trigger
 #   kubectl apply -f dist/install.yaml
 
 set -uo pipefail
